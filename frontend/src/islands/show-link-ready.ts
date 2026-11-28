@@ -86,7 +86,7 @@ export async function showLinkReady(
 
     const extensionLink = clone.querySelector<HTMLAnchorElement>('[data-extension-link]');
     const ua = navigator.userAgent;
-    if (extensionLink && !isSelfHosted()
+    if (extensionLink && !text.share && !isSelfHosted()
         && /Chrome\//.test(ua) && !/Android|Mobi|iPhone|iPad|iPod|OPR|YaBrowser|SamsungBrowser/i.test(ua)) {
         void (async () => {
             try {
