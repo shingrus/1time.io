@@ -26,9 +26,12 @@ const STATUS_META: Record<Status, {label: string; cls: string}> = {
 const API_BASE = (import.meta.env.PUBLIC_API_URL as string | undefined) || '/api/';
 
 // A single-view secret flips exists->gone the moment it is read, so the page is
-// only truthful if it re-checks. 30s costs 2 req/min against the api_read limit
-// of 60 r/m, and the timer is paused while the tab is hidden.
+// only truthful if it re-checks. Per session (load, Refresh, tab visible again):
+// every 30s for 10 min, every 2 min until 60 min, then paused. Hidden tab = no timer.
 const REFRESH_MS = 30_000;
+const SLOW_AFTER_MS = 10 * 60_000;
+const SLOW_REFRESH_MS = 120_000;
+const PAUSE_AFTER_MS = 60 * 60_000;
 
 function relTime(ms: number): string {
     const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -99,13 +102,19 @@ async function fetchStatuses(ids: string[]): Promise<Record<string, boolean> | n
     }
 }
 
-async function updateStatuses(entries: Entry[], statusEls: Map<string, HTMLElement>): Promise<void> {
-    const secrets = await fetchStatuses(entries.map((e) => e.id));
-    for (const e of entries) {
+async function updateStatuses(
+    polled: Entry[],
+    statusEls: Map<string, HTMLElement>,
+    finalIds: Set<string>,
+): Promise<void> {
+    const secrets = await fetchStatuses(polled.map((e) => e.id));
+    for (const e of polled) {
         const el = statusEls.get(e.id);
         if (!el) continue;
         const exists = secrets ? secrets[e.id] : undefined;
-        applyStatus(el, classify(exists, typeof e.views === 'number' ? e.views : 1));
+        const status = classify(exists, typeof e.views === 'number' ? e.views : 1);
+        applyStatus(el, status);
+        if (status === 'consumed' || status === 'used') finalIds.add(e.id);
     }
 }
 
@@ -134,8 +143,13 @@ if (listEl && emptyEl) {
         const refreshLabel = document.querySelector<HTMLElement>('[data-my-secrets-refresh-label]');
 
         let tick: number | undefined;
-        let remaining = REFRESH_MS / 1000;
+        let sessionStart = Date.now();
+        const finalIds = new Set<string>();
+        const intervalSeconds = () => (Date.now() - sessionStart < SLOW_AFTER_MS ? REFRESH_MS : SLOW_REFRESH_MS) / 1000;
+        let remaining = intervalSeconds();
         let inFlight = false;
+
+        const pollable = () => entries.filter((e) => !finalIds.has(e.id) && e.expiresAt > Date.now());
 
         const setLabel = (text: string) => {
             if (refreshLabel) refreshLabel.textContent = text;
@@ -143,16 +157,26 @@ if (listEl && emptyEl) {
 
         const refresh = async () => {
             if (inFlight) return;
+            if (!pollable().length) {
+                stopTimer();
+                setLabel('All secrets checked');
+                return;
+            }
             inFlight = true;
             if (refreshBtn) refreshBtn.disabled = true;
             setLabel('Checking…');
             try {
-                await updateStatuses(entries, statusEls);
+                await updateStatuses(pollable(), statusEls, finalIds);
             } finally {
                 inFlight = false;
                 if (refreshBtn) refreshBtn.disabled = false;
-                remaining = REFRESH_MS / 1000;
-                setLabel(`${remaining}s`);
+                if (pollable().length) {
+                    remaining = intervalSeconds();
+                    setLabel(`${remaining}s`);
+                } else {
+                    stopTimer();
+                    setLabel('All secrets checked');
+                }
             }
         };
 
@@ -167,6 +191,11 @@ if (listEl && emptyEl) {
             stopTimer();
             tick = window.setInterval(() => {
                 if (inFlight) return;
+                if (Date.now() - sessionStart >= PAUSE_AFTER_MS) {
+                    stopTimer();
+                    setLabel('Auto-refresh paused · Refresh');
+                    return;
+                }
                 remaining -= 1;
                 if (remaining <= 0) {
                     void refresh();
@@ -213,12 +242,15 @@ if (listEl && emptyEl) {
         listEl.appendChild(frag);
         listEl.hidden = false;
 
+        const restartSession = () => {
+            sessionStart = Date.now();
+            void refresh();
+            if (pollable().length) startTimer();
+        };
+
         if (refreshBtn) {
             refreshBtn.hidden = false;
-            refreshBtn.addEventListener('click', () => {
-                void refresh();
-                startTimer();
-            });
+            refreshBtn.addEventListener('click', restartSession);
         }
 
         // A hidden tab cannot be read, so polling it only burns battery and quota.
@@ -228,12 +260,10 @@ if (listEl && emptyEl) {
             if (document.hidden) {
                 stopTimer();
             } else {
-                void refresh();
-                startTimer();
+                restartSession();
             }
         });
 
-        void refresh();
-        startTimer();
+        restartSession();
     }
 }
