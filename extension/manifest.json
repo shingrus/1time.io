@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
-    "name": "1time — One-Time Secret Links",
-    "version": "1.1.0",
+    "name": "1time.io — One-Time Secret Links",
+    "version": "1.1.1",
     "description": "Share passwords & secrets as encrypted one-time links. Select text or type a secret — zero-knowledge, self-hosted ready.",
     "minimum_chrome_version": "116",
     "icons": {
@@ -15,7 +15,7 @@
         "type": "module"
     },
     "action": {
-        "default_title": "1time — One-Time Secret Links",
+        "default_title": "1time.io — One-Time Secret Links",
         "default_popup": "popup.html"
     },
     "options_ui": {

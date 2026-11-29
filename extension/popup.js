@@ -18,6 +18,14 @@ const passphraseInput = document.getElementById('passphrase');
 const addPassphraseButton = document.getElementById('add-passphrase');
 const createButton = document.getElementById('create');
 const formStatus = document.getElementById('form-status');
+const formView = document.getElementById('form-view');
+const linkReady = document.getElementById('link-ready');
+const linkMeta = document.getElementById('link-meta');
+const linkInput = document.getElementById('link-input');
+const copyLinkButton = document.getElementById('copy-link');
+const copyLinkStatus = document.getElementById('copy-link-status');
+const linkError = document.getElementById('link-error');
+const sendAnotherButton = document.getElementById('send-another');
 let creating = false;
 
 const lastLinkSection = document.getElementById('last-link');
@@ -71,6 +79,7 @@ secretText.addEventListener('keydown', (event) => {
 
 addPassphraseButton.addEventListener('click', () => {
     addPassphraseButton.hidden = true;
+    addPassphraseButton.setAttribute('aria-expanded', 'true');
     passphraseInput.hidden = false;
     passphraseInput.focus();
 });
@@ -105,18 +114,65 @@ createForm.addEventListener('submit', async (event) => {
         return;
     }
 
+    const expiryLabel = expirySelect.selectedOptions[0].textContent;
+    const viewsLabel = viewsSelect.selectedOptions[0].textContent;
+
     secretText.value = '';
     passphraseInput.value = '';
     passphraseInput.hidden = true;
     addPassphraseButton.hidden = false;
+    addPassphraseButton.setAttribute('aria-expanded', 'false');
     viewsSelect.value = '1';
     updateCreateButton();
-    await renderLastLink();
-    lastLinkStatus.textContent = reply.copied ? 'Copied!' : 'Press Ctrl/Cmd+C to copy';
-    lastLinkStatus.className = reply.copied ? 'ok' : 'error';
-    if (!reply.copied) {
-        lastLinkInput.select();
+
+    linkMeta.textContent = `Expires in ${expiryLabel} · ${viewsLabel}`;
+    linkInput.value = reply.link;
+    showCopyResult(reply.copied ? 'Already copied' : '');
+    formView.hidden = true;
+    lastLinkSection.hidden = true;
+    linkReady.hidden = false;
+    if (reply.copied) {
+        sendAnotherButton.focus({preventScroll: true});
+    } else {
+        linkInput.focus();
+        linkInput.select();
+        linkError.textContent = 'Press Ctrl/Cmd+C to copy';
     }
+});
+
+let copyStatusTimer;
+
+function showCopyResult(message) {
+    clearTimeout(copyStatusTimer);
+    copyLinkStatus.textContent = message;
+    copyLinkStatus.hidden = !message;
+    linkError.textContent = '';
+    if (message) {
+        copyStatusTimer = setTimeout(() => showCopyResult(''), 4000);
+    }
+}
+
+async function copyLink() {
+    try {
+        await navigator.clipboard.writeText(linkInput.value);
+        showCopyResult('Copied');
+    } catch {
+        linkInput.select();
+        showCopyResult('');
+        linkError.textContent = 'Press Ctrl/Cmd+C to copy';
+    }
+}
+
+copyLinkButton.addEventListener('click', copyLink);
+linkInput.addEventListener('click', copyLink);
+
+sendAnotherButton.addEventListener('click', async () => {
+    showCopyResult('');
+    linkReady.hidden = true;
+    linkInput.value = '';
+    formView.hidden = false;
+    await renderLastLink();
+    secretText.focus();
 });
 
 // storage.local, not sync: preferences must not travel through Chrome Sync — a
