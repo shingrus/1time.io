@@ -15,6 +15,7 @@ const createForm = document.getElementById('create-form');
 const secretText = document.getElementById('secret-text');
 const viewsSelect = document.getElementById('views');
 const passphraseInput = document.getElementById('passphrase');
+const generatePasswordButton = document.getElementById('generate-password');
 const addPassphraseButton = document.getElementById('add-passphrase');
 const createButton = document.getElementById('create');
 const formStatus = document.getElementById('form-status');
@@ -54,7 +55,48 @@ function showFormStatus(text, ok) {
     formStatus.className = ok ? 'ok' : 'error';
 }
 
+const PASSWORD_LENGTH = 20;
+const CHARSETS = [
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    'abcdefghijklmnopqrstuvwxyz',
+    '0123456789',
+    '!@#$%^&*()-_=+[]{}|;:,.<>?',
+];
+let lastGeneratedPassword = '';
+
+function secureRandom(max) {
+    const buffer = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / max) * max;
+    do {
+        crypto.getRandomValues(buffer);
+    } while (buffer[0] >= limit);
+    return buffer[0] % max;
+}
+
+function shuffleChars(chars) {
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = secureRandom(i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+}
+
+function generatePassword(length) {
+    const pool = CHARSETS.join('');
+    const picked = CHARSETS.map((chars) => chars[secureRandom(chars.length)]);
+    while (picked.length < length) {
+        picked.push(pool[secureRandom(pool.length)]);
+    }
+    return shuffleChars(picked);
+}
+
+function updateGenerateButton() {
+    const replaceable = !secretText.value || secretText.value === lastGeneratedPassword;
+    generatePasswordButton.style.visibility = replaceable ? '' : 'hidden';
+}
+
 function updateCreateButton() {
+    updateGenerateButton();
     createButton.disabled = creating || !secretText.value.trim();
     createButton.textContent = creating ? 'Encrypting…' : 'Create one-time link';
 }
@@ -75,6 +117,13 @@ secretText.addEventListener('keydown', (event) => {
         event.preventDefault();
         createForm.requestSubmit();
     }
+});
+
+generatePasswordButton.addEventListener('click', () => {
+    lastGeneratedPassword = generatePassword(PASSWORD_LENGTH);
+    secretText.value = lastGeneratedPassword;
+    secretText.dispatchEvent(new Event('input'));
+    secretText.select();
 });
 
 addPassphraseButton.addEventListener('click', () => {

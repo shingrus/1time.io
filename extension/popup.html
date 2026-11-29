@@ -238,6 +238,7 @@
         }
 
         .share-settings-card {
+            position: relative;
             overflow: hidden;
             background: var(--surface);
             border: 1px solid var(--accent);
@@ -260,6 +261,13 @@
         .share-settings-card:focus-within {
             border-color: var(--text-muted);
             box-shadow: 0 0 0 3px var(--border);
+        }
+
+        #generate-password {
+            position: absolute;
+            right: 14px;
+            bottom: 6px;
+            min-height: 28px;
         }
 
         .share-options-controls {
@@ -543,6 +551,15 @@
             <form id="create-form" autocomplete="off">
                 <div class="share-settings-card">
                     <textarea id="secret-text" class="form-textarea secret-textarea" rows="4" placeholder="Paste a password or secret…" spellcheck="false" autocomplete="off" aria-label="Secret text"></textarea>
+                    <button type="button" id="generate-password" class="share-passphrase-add">
+                        <svg class="share-option-icon" aria-hidden="true" viewBox="0 0 24 24">
+                            <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"></path>
+                            <path d="M3 21v-5h5"></path>
+                            <path d="M3 12A9 9 0 0 1 18.5 5.8L21 8"></path>
+                            <path d="M21 3v5h-5"></path>
+                        </svg>
+                        <span>Generate password</span>
+                    </button>
                 </div>
                 <div class="share-options-controls">
                     <input type="text" id="passphrase" class="form-input share-passphrase-field" placeholder="Passphrase" spellcheck="false" autocomplete="off" aria-label="Passphrase" hidden>
