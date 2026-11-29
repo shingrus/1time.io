@@ -24,9 +24,11 @@ asked for it on the page. Whatever you type is kept as a draft in session
 memory until the link is created or the browser closes; the passphrase is never
 stored.
 
-Your most recently created link is also shown in the popup's **Last link** card,
-where you can re-copy or clear it. It's held in session memory only (gone when
-you close the browser) and never touches any web page.
+A link made in the popup is shown right there, ready to copy, and is not kept:
+it's gone once you close the popup. The link from your most recent shortcut or
+right-click share is held in the popup's **Last link** card, where you can
+re-copy or clear it. It's held in session memory only (gone when you close the
+browser) and never touches any web page.
 
 The folded **Settings** section of the popup (open by default on the options
 page) holds the target server and the keyboard shortcut (remappable via
@@ -51,8 +53,8 @@ first read, or after the chosen lifetime (1 hour to 30 days; default five days).
 - `offscreen.html` / `offscreen.js` — extension-owned document that performs the
   clipboard write. The secret link is copied here, never in the page DOM, so
   page scripts cannot read it.
-- `popup.html` / `popup.js` — toolbar popup in the 1time.io look: last-link card
-  (read from `chrome.storage.session`), text form (draft kept in
+- `popup.html` / `popup.js` — toolbar popup in the 1time.io look: last-link card for
+  shortcut links (read from `chrome.storage.session`), text form (draft kept in
   `chrome.storage.session`), expiry and views selects, optional passphrase,
   and a folded Settings section with target server +
   host permission handling and shortcut display. Also serves as the options
