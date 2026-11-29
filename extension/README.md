@@ -22,7 +22,8 @@ lives and how many views it allows (1 to 10), and optionally add a passphrase:
 it is mixed into the encryption key but never put in the link, so readers are
 asked for it on the page. Whatever you type is kept as a draft in session
 memory until the link is created or the browser closes; the passphrase is never
-stored.
+stored. **Generate password** under the text box fills it with a random
+20-character password.
 
 A link made in the popup is shown right there, ready to copy, and is not kept:
 it's gone once you close the popup. The link from your most recent shortcut or
