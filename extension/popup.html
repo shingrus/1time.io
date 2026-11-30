@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>1time — One-Time Secret Links</title>
+    <title>1time.io — One-Time Secret Links</title>
     <style>
         @font-face {
             font-family: 'Bricolage Grotesque Variable';
@@ -25,6 +25,8 @@
             --border-focus: #C2410C;
             --focus-ring: 0 0 0 3px rgba(194, 65, 12, 0.12);
             --success: #15803D;
+            --success-hover: #166534;
+            --share-accent-ring: rgba(194, 65, 12, 0.15);
             --danger: #DC2626;
             --radius: 10px;
             --radius-sm: 6px;
@@ -79,41 +81,6 @@
             padding: 10px 16px;
         }
 
-        .share {
-            width: 100%;
-            padding: 8px 14px;
-            font: 600 15px var(--font-body);
-            color: #fff;
-            background: var(--accent);
-            border: none;
-            border-radius: var(--radius);
-            cursor: pointer;
-            transition: all var(--transition);
-        }
-
-        .share:hover {
-            background: var(--accent-hover);
-            transform: translateY(-1px);
-            box-shadow: var(--shadow);
-        }
-
-        .share:active {
-            transform: translateY(0);
-        }
-
-        .share:disabled {
-            background: var(--accent);
-            opacity: 0.5;
-            cursor: default;
-            transform: none;
-            box-shadow: none;
-        }
-
-        #create {
-            width: 100%;
-            margin-top: 8px;
-        }
-
         details {
             margin-top: 8px;
         }
@@ -159,48 +126,237 @@
             margin-bottom: 6px;
         }
 
-        input[type="text"],
-        textarea {
-            width: 100%;
-            padding: 8px 14px;
-            font: 15px var(--font-body);
-            color: var(--text);
-            background: var(--surface);
-            border: 1.5px solid var(--border);
+        [hidden] {
+            display: none !important;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px 20px;
+            font-family: var(--font-body);
+            font-size: 15px;
+            font-weight: 600;
+            line-height: 1;
+            border: none;
             border-radius: var(--radius-sm);
-            outline: none;
-        }
-
-        textarea {
-            resize: vertical;
-        }
-
-        input[type="text"]:focus,
-        textarea:focus {
-            border-color: var(--border-focus);
-            box-shadow: var(--focus-ring);
-        }
-
-        select {
-            width: 100%;
-            padding: 7px 14px;
-            padding-right: 32px;
-            font: 15px var(--font-body);
-            color: var(--text);
-            background: var(--surface);
-            border: 1.5px solid var(--border);
-            border-radius: var(--radius-sm);
-            outline: none;
             cursor: pointer;
-            appearance: none;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2378716C' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
-            background-repeat: no-repeat;
-            background-position: right 12px center;
+            transition: all var(--transition);
+            white-space: nowrap;
         }
 
-        select:focus {
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: #fff;
+        }
+
+        .btn-primary:disabled {
+            opacity: 1;
+            background: var(--border);
+            color: var(--text);
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background: var(--accent-hover);
+            transform: translateY(-1px);
+            box-shadow: var(--shadow);
+        }
+
+        .btn-primary:active:not(:disabled) {
+            transform: translateY(0);
+        }
+
+        .btn-secondary {
+            background: transparent;
+            color: var(--text-secondary);
+            border: 1.5px solid var(--border);
+        }
+
+        .btn-secondary:hover:not(:disabled) {
+            color: var(--text);
+            border-color: var(--text-secondary);
+            background: rgba(28, 25, 23, 0.02);
+        }
+
+        .btn-success {
+            background: var(--success);
+            color: #fff;
+        }
+
+        .btn-success:hover:not(:disabled) {
+            background: var(--success-hover);
+            transform: translateY(-1px);
+            box-shadow: var(--shadow);
+        }
+
+        .btn-lg {
+            padding: 12px 20px;
+            font-size: 16px;
+            border-radius: var(--radius);
+        }
+
+        .btn-sm {
+            padding: 7px 14px;
+            font-size: 14px;
+        }
+
+        .form-input {
+            width: 100%;
+            padding: 10px 14px;
+            font: 15px var(--font-body);
+            color: var(--text);
+            background: var(--surface);
+            border: 1.5px solid var(--border);
+            border-radius: var(--radius-sm);
+            outline: none;
+        }
+
+        .form-input:focus {
             border-color: var(--border-focus);
             box-shadow: var(--focus-ring);
+        }
+
+        .form-input::placeholder,
+        .form-textarea::placeholder {
+            color: var(--text-muted);
+        }
+
+        .form-textarea {
+            width: 100%;
+            padding: 12px 14px;
+            font: 15px/1.6 var(--font-body);
+            color: var(--text);
+            background: var(--surface);
+            outline: none;
+        }
+
+        .share-settings-card {
+            position: relative;
+            overflow: hidden;
+            background: var(--surface);
+            border: 1px solid var(--accent);
+            border-radius: var(--radius);
+        }
+
+        .share-settings-card .secret-textarea {
+            display: block;
+            height: 100px;
+            border: 0;
+            border-radius: 0;
+            resize: none;
+        }
+
+        .share-settings-card:has(.secret-textarea:focus) {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--share-accent-ring);
+        }
+
+        .share-settings-card:focus-within {
+            border-color: var(--text-muted);
+            box-shadow: 0 0 0 3px var(--border);
+        }
+
+        #generate-password {
+            position: absolute;
+            right: 14px;
+            bottom: 6px;
+            min-height: 28px;
+        }
+
+        .share-options-controls {
+            display: grid;
+            gap: 6px;
+            margin-top: 6px;
+        }
+
+        .share-options-line {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            column-gap: 12px;
+            min-height: 36px;
+        }
+
+        .share-option-field,
+        .share-passphrase-add {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            min-height: 36px;
+            color: var(--text-secondary);
+        }
+
+        .share-option-field {
+            cursor: pointer;
+        }
+
+        .share-option-icon {
+            flex: 0 0 auto;
+            width: 16px;
+            height: 16px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            pointer-events: none;
+        }
+
+        .share-option-field:hover,
+        .share-option-field:focus-within,
+        .share-passphrase-add:hover {
+            color: var(--accent);
+        }
+
+        .share-option-select {
+            field-sizing: content;
+            width: auto;
+            min-width: 0;
+            height: 30px;
+            padding: 0;
+            color: inherit;
+            background: transparent;
+            border: 0;
+            border-radius: 0;
+            outline: none;
+            appearance: none;
+            font: 14px/1.2 var(--font-body);
+            text-decoration: underline dotted 1px;
+            text-underline-offset: 4px;
+            cursor: pointer;
+        }
+
+        .share-option-select:focus-visible,
+        .share-passphrase-add:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .share-passphrase-add {
+            padding: 0;
+            background: transparent;
+            border: 0;
+            font: 14px/1 var(--font-body);
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .share-passphrase-add span {
+            padding-bottom: 2px;
+            border-bottom: 1px dotted currentColor;
+        }
+
+        .share-passphrase-field:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--share-accent-ring);
         }
 
         .row {
@@ -210,15 +366,24 @@
             margin-top: 6px;
         }
 
+        #create {
+            width: 100%;
+            min-height: 44px;
+            font-weight: 700;
+        }
+
         #status,
-        #form-status {
+        #form-status,
+        #last-link-status,
+        #link-error {
             min-height: 16px;
             font-size: 12px;
         }
 
         #status:empty,
         #form-status:empty,
-        #last-link-status:empty {
+        #last-link-status:empty,
+        #link-error:empty {
             display: none;
         }
 
@@ -230,35 +395,38 @@
 
         #status.error,
         #form-status.error,
-        #last-link-status.error {
+        #last-link-status.error,
+        #link-error {
             color: var(--danger);
         }
 
-        #last-link-status {
-            min-height: 16px;
-            font-size: 12px;
+        #form-status {
+            margin-top: 6px;
         }
 
-        input[type="text"].link-readonly {
+        .link-display-input {
+            width: 100%;
+            height: 40px;
+            padding: 0 12px;
+            overflow: hidden;
+            color: var(--text-secondary);
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            outline: none;
             font: 13px 'SF Mono', 'Fira Code', 'Fira Mono', monospace;
-            letter-spacing: -0.01em;
-            background: var(--bg);
+            text-overflow: ellipsis;
+            white-space: nowrap;
             cursor: pointer;
         }
 
-        .btn-copy {
-            padding: 7px 14px;
-            font: 600 13px var(--font-body);
-            color: #fff;
-            background: var(--accent);
-            border: none;
-            border-radius: var(--radius-sm);
-            cursor: pointer;
-            transition: all var(--transition);
+        .link-display-input:hover,
+        .link-display-input:focus {
+            border-color: var(--text-muted);
         }
 
-        .btn-copy:hover {
-            background: var(--accent-hover);
+        .link-display-input:focus {
+            box-shadow: 0 0 0 3px var(--border);
         }
 
         #last-link {
@@ -271,21 +439,71 @@
             color: var(--text-muted);
         }
 
-        .btn-neutral {
-            padding: 7px 14px;
-            font: 600 13px var(--font-body);
-            color: var(--text-secondary);
-            background: transparent;
-            border: 1.5px solid var(--border);
-            border-radius: var(--radius-sm);
-            cursor: pointer;
-            transition: all var(--transition);
+        .link-display {
+            padding: 14px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
         }
 
-        .btn-neutral:hover {
-            color: var(--text);
-            border-color: var(--text-secondary);
-            background: rgba(28, 25, 23, 0.02);
+        .link-ready-header {
+            display: flex;
+            align-items: flex-start;
+            gap: 9px;
+        }
+
+        .link-ready-icon {
+            display: inline-flex;
+            flex: 0 0 auto;
+            margin-top: 1px;
+            color: var(--success);
+        }
+
+        .link-display-label {
+            font-size: 18px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            line-height: 1.25;
+        }
+
+        .link-ready-meta {
+            margin-top: 2px;
+            color: var(--text-muted);
+            font-size: 14px;
+        }
+
+        .link-display .link-display-input {
+            margin-top: 14px;
+        }
+
+        .link-copy-button {
+            width: 100%;
+            min-height: 44px;
+            margin-top: 10px;
+            font-weight: 700;
+        }
+
+        .link-copy-status {
+            font-weight: 600;
+            opacity: 0.75;
+        }
+
+        .link-copy-status::before {
+            content: '·';
+            margin-right: 6px;
+        }
+
+        #send-another {
+            margin-top: 12px;
+        }
+
+        .link-warning {
+            margin-top: 12px;
+            padding-top: 12px;
+            color: var(--text-muted);
+            border-top: 1px solid var(--border);
+            font-size: 13px;
+            line-height: 1.5;
         }
 
         .shortcut-row {
@@ -320,51 +538,105 @@
     <main>
         <section id="last-link" hidden>
             <h2>Last link</h2>
-            <input type="text" id="last-link-input" class="link-readonly" readonly aria-label="Last one-time link">
+            <input type="text" id="last-link-input" class="link-display-input" readonly aria-label="Last one-time link">
             <div class="row">
-                <button id="copy-last" class="btn-copy">Copy link</button>
-                <button id="clear-last" class="btn-neutral">Clear</button>
+                <button id="copy-last" class="btn btn-success btn-sm">Copy link</button>
+                <button id="clear-last" class="btn btn-secondary btn-sm">Clear</button>
                 <span id="last-link-status"></span>
             </div>
             <p class="last-link-notice">After its last allowed view, the secret is destroyed.</p>
         </section>
 
-        <form id="create-form">
-            <textarea id="secret-text" rows="3" placeholder="Paste a password or secret…" spellcheck="false" autocomplete="off" aria-label="Secret text"></textarea>
-            <div class="row">
-                <select id="expiry" aria-label="Link expires after">
-                    <option value="3600">1 hour</option>
-                    <option value="86400">1 day</option>
-                    <option value="259200">3 days</option>
-                    <option value="432000">5 days</option>
-                    <option value="604800">7 days</option>
-                    <option value="2592000">30 days</option>
-                </select>
-                <select id="views" aria-label="Number of views">
-                    <option value="1">1 view</option>
-                    <option value="2">2 views</option>
-                    <option value="3">3 views</option>
-                    <option value="5">5 views</option>
-                    <option value="10">10 views</option>
-                </select>
-            </div>
-            <div class="row">
-                <button type="button" id="add-passphrase" class="btn-neutral">Set passphrase</button>
-                <input type="text" id="passphrase" placeholder="Passphrase" spellcheck="false" autocomplete="off" aria-label="Passphrase" hidden>
-            </div>
-            <button type="submit" id="create" class="share" disabled>Create one-time link</button>
-            <p id="form-status"></p>
-        </form>
+        <div id="form-view">
+            <form id="create-form" autocomplete="off">
+                <div class="share-settings-card">
+                    <textarea id="secret-text" class="form-textarea secret-textarea" rows="4" placeholder="Paste a password or secret…" spellcheck="false" autocomplete="off" aria-label="Secret text"></textarea>
+                    <button type="button" id="generate-password" class="share-passphrase-add">
+                        <svg class="share-option-icon" aria-hidden="true" viewBox="0 0 24 24">
+                            <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"></path>
+                            <path d="M3 21v-5h5"></path>
+                            <path d="M3 12A9 9 0 0 1 18.5 5.8L21 8"></path>
+                            <path d="M21 3v5h-5"></path>
+                        </svg>
+                        <span>Generate password</span>
+                    </button>
+                </div>
+                <div class="share-options-controls">
+                    <input type="text" id="passphrase" class="form-input share-passphrase-field" placeholder="Passphrase" spellcheck="false" autocomplete="off" aria-label="Passphrase" hidden>
+                    <div class="share-options-line">
+                        <label class="share-option-field">
+                            <svg class="share-option-icon" aria-hidden="true" viewBox="0 0 24 24">
+                                <circle cx="12" cy="12" r="9"></circle>
+                                <path d="M12 7v5l3 2"></path>
+                            </svg>
+                            <select id="expiry" class="share-option-select" aria-label="Link expires after">
+                                <option value="3600">1 hour</option>
+                                <option value="86400">1 day</option>
+                                <option value="259200">3 days</option>
+                                <option value="432000">5 days</option>
+                                <option value="604800">7 days</option>
+                                <option value="2592000">30 days</option>
+                            </select>
+                        </label>
+                        <label class="share-option-field">
+                            <svg class="share-option-icon" aria-hidden="true" viewBox="0 0 24 24">
+                                <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path>
+                                <circle cx="12" cy="12" r="2.5"></circle>
+                            </svg>
+                            <select id="views" class="share-option-select" aria-label="Number of views">
+                                <option value="1">1 view</option>
+                                <option value="2">2 views</option>
+                                <option value="3">3 views</option>
+                                <option value="5">5 views</option>
+                                <option value="10">10 views</option>
+                            </select>
+                        </label>
+                        <button type="button" id="add-passphrase" class="share-passphrase-add" aria-controls="passphrase" aria-expanded="false">
+                            <svg class="share-option-icon" aria-hidden="true" viewBox="0 0 24 24">
+                                <rect x="5" y="10" width="14" height="11" rx="2"></rect>
+                                <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+                            </svg>
+                            <span>Set passphrase</span>
+                        </button>
+                    </div>
+                    <button type="submit" id="create" class="btn btn-primary btn-lg" disabled>Create one-time link</button>
+                </div>
+                <p id="form-status"></p>
+            </form>
 
-        <p class="share-hint">Or select text on any page and press <kbd id="shortcut">no shortcut set</kbd>, or right-click → Share as one-time link.</p>
+            <p class="share-hint">Or select text on any page and press <kbd id="shortcut">no shortcut set</kbd>, or right-click → Share as one-time link.</p>
+        </div>
+
+        <div id="link-ready" class="link-display" hidden>
+            <div class="link-ready-header">
+                <span class="link-ready-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="9" />
+                        <polyline points="8.5 12 11 14.5 15.75 9.75" />
+                    </svg>
+                </span>
+                <div>
+                    <h2 class="link-display-label">Your one-time link is ready</h2>
+                    <p class="link-ready-meta" id="link-meta"></p>
+                </div>
+            </div>
+            <input type="text" id="link-input" class="link-display-input" readonly aria-label="One-time link" spellcheck="false" autocomplete="off">
+            <button type="button" id="copy-link" class="btn btn-success btn-lg link-copy-button">
+                <span>Copy</span>
+                <span id="copy-link-status" class="link-copy-status" aria-live="polite" hidden></span>
+            </button>
+            <p id="link-error"></p>
+            <button type="button" id="send-another" class="btn btn-secondary btn-sm">Send another secret</button>
+            <p class="link-warning">This popup is the only place the link exists — it's gone once you close it.</p>
+        </div>
 
         <details id="settings">
         <summary>Settings</summary>
         <section>
             <h2>Target server</h2>
-            <input type="text" id="host" placeholder="https://1time.io" spellcheck="false">
+            <input type="text" id="host" class="form-input" placeholder="https://1time.io" spellcheck="false">
             <div class="row">
-                <button id="save-host" class="btn-neutral">Save</button>
+                <button id="save-host" class="btn btn-secondary btn-sm">Save</button>
                 <span id="status"></span>
             </div>
         </section>
@@ -373,7 +645,7 @@
             <h2>Keyboard shortcut</h2>
             <div class="shortcut-row">
                 <kbd id="shortcut-current">not set</kbd>
-                <button id="edit-shortcut" class="btn-neutral">Change</button>
+                <button id="edit-shortcut" class="btn btn-secondary btn-sm">Change</button>
             </div>
         </section>
         </details>

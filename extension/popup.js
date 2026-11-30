@@ -15,9 +15,18 @@ const createForm = document.getElementById('create-form');
 const secretText = document.getElementById('secret-text');
 const viewsSelect = document.getElementById('views');
 const passphraseInput = document.getElementById('passphrase');
+const generatePasswordButton = document.getElementById('generate-password');
 const addPassphraseButton = document.getElementById('add-passphrase');
 const createButton = document.getElementById('create');
 const formStatus = document.getElementById('form-status');
+const formView = document.getElementById('form-view');
+const linkReady = document.getElementById('link-ready');
+const linkMeta = document.getElementById('link-meta');
+const linkInput = document.getElementById('link-input');
+const copyLinkButton = document.getElementById('copy-link');
+const copyLinkStatus = document.getElementById('copy-link-status');
+const linkError = document.getElementById('link-error');
+const sendAnotherButton = document.getElementById('send-another');
 let creating = false;
 
 const lastLinkSection = document.getElementById('last-link');
@@ -46,7 +55,48 @@ function showFormStatus(text, ok) {
     formStatus.className = ok ? 'ok' : 'error';
 }
 
+const PASSWORD_LENGTH = 20;
+const CHARSETS = [
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    'abcdefghijklmnopqrstuvwxyz',
+    '0123456789',
+    '!@#$%^&*()-_=+[]{}|;:,.<>?',
+];
+let lastGeneratedPassword = '';
+
+function secureRandom(max) {
+    const buffer = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / max) * max;
+    do {
+        crypto.getRandomValues(buffer);
+    } while (buffer[0] >= limit);
+    return buffer[0] % max;
+}
+
+function shuffleChars(chars) {
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = secureRandom(i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+}
+
+function generatePassword(length) {
+    const pool = CHARSETS.join('');
+    const picked = CHARSETS.map((chars) => chars[secureRandom(chars.length)]);
+    while (picked.length < length) {
+        picked.push(pool[secureRandom(pool.length)]);
+    }
+    return shuffleChars(picked);
+}
+
+function updateGenerateButton() {
+    const replaceable = !secretText.value || secretText.value === lastGeneratedPassword;
+    generatePasswordButton.style.visibility = replaceable ? '' : 'hidden';
+}
+
 function updateCreateButton() {
+    updateGenerateButton();
     createButton.disabled = creating || !secretText.value.trim();
     createButton.textContent = creating ? 'Encrypting…' : 'Create one-time link';
 }
@@ -69,8 +119,16 @@ secretText.addEventListener('keydown', (event) => {
     }
 });
 
+generatePasswordButton.addEventListener('click', () => {
+    lastGeneratedPassword = generatePassword(PASSWORD_LENGTH);
+    secretText.value = lastGeneratedPassword;
+    secretText.dispatchEvent(new Event('input'));
+    secretText.select();
+});
+
 addPassphraseButton.addEventListener('click', () => {
     addPassphraseButton.hidden = true;
+    addPassphraseButton.setAttribute('aria-expanded', 'true');
     passphraseInput.hidden = false;
     passphraseInput.focus();
 });
@@ -105,18 +163,65 @@ createForm.addEventListener('submit', async (event) => {
         return;
     }
 
+    const expiryLabel = expirySelect.selectedOptions[0].textContent;
+    const viewsLabel = viewsSelect.selectedOptions[0].textContent;
+
     secretText.value = '';
     passphraseInput.value = '';
     passphraseInput.hidden = true;
     addPassphraseButton.hidden = false;
+    addPassphraseButton.setAttribute('aria-expanded', 'false');
     viewsSelect.value = '1';
     updateCreateButton();
-    await renderLastLink();
-    lastLinkStatus.textContent = reply.copied ? 'Copied!' : 'Press Ctrl/Cmd+C to copy';
-    lastLinkStatus.className = reply.copied ? 'ok' : 'error';
-    if (!reply.copied) {
-        lastLinkInput.select();
+
+    linkMeta.textContent = `Expires in ${expiryLabel} · ${viewsLabel}`;
+    linkInput.value = reply.link;
+    showCopyResult(reply.copied ? 'Already copied' : '');
+    formView.hidden = true;
+    lastLinkSection.hidden = true;
+    linkReady.hidden = false;
+    if (reply.copied) {
+        sendAnotherButton.focus({preventScroll: true});
+    } else {
+        linkInput.focus();
+        linkInput.select();
+        linkError.textContent = 'Press Ctrl/Cmd+C to copy';
     }
+});
+
+let copyStatusTimer;
+
+function showCopyResult(message) {
+    clearTimeout(copyStatusTimer);
+    copyLinkStatus.textContent = message;
+    copyLinkStatus.hidden = !message;
+    linkError.textContent = '';
+    if (message) {
+        copyStatusTimer = setTimeout(() => showCopyResult(''), 4000);
+    }
+}
+
+async function copyLink() {
+    try {
+        await navigator.clipboard.writeText(linkInput.value);
+        showCopyResult('Copied');
+    } catch {
+        linkInput.select();
+        showCopyResult('');
+        linkError.textContent = 'Press Ctrl/Cmd+C to copy';
+    }
+}
+
+copyLinkButton.addEventListener('click', copyLink);
+linkInput.addEventListener('click', copyLink);
+
+sendAnotherButton.addEventListener('click', async () => {
+    showCopyResult('');
+    linkReady.hidden = true;
+    linkInput.value = '';
+    formView.hidden = false;
+    await renderLastLink();
+    secretText.focus();
 });
 
 // storage.local, not sync: preferences must not travel through Chrome Sync — a

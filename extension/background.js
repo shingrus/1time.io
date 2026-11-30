@@ -140,9 +140,8 @@ async function createAndCopyLink(secret, passphrase, views) {
     }
 
     const link = await createOneTimeLink(origin, secret, expiresInSeconds, passphrase, views);
-    // Keep the link in session storage (in-memory, never on disk, never
-    // synced, not readable by pages) so the popup can show and re-copy it.
-    await chrome.storage.session.set({lastLink: link});
+    // The popup shows this link itself and keeps nothing; drop an older shortcut link.
+    await chrome.storage.session.remove('lastLink');
     const {draft} = await chrome.storage.session.get('draft');
     if (draft === secret) {
         await chrome.storage.session.remove('draft');
@@ -177,6 +176,8 @@ async function shareSelection(tab, presetSelection) {
         }
 
         const link = await createOneTimeLink(origin, selection, expiresInSeconds);
+        // In-memory, never on disk, never synced, not readable by pages: the
+        // popup can show and re-copy it if the clipboard write fails.
         await chrome.storage.session.set({lastLink: link});
 
         const copied = await copyToClipboard(link);
