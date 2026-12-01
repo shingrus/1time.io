@@ -6,7 +6,8 @@
 
 <p align="center">
   <strong>One-time links for passwords, API keys and files.</strong><br>
-  Encrypted in your browser, opened once, then deleted. Use <a href="https://1time.io">1time.io</a> or run your own.
+  Encrypted in your browser, opened once, then deleted. Use <a href="https://1time.io">1time.io</a> or run your own.<br>
+  More than 100,000 secrets and files sent so far.
 </p>
 
 <p align="center">
