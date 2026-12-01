@@ -3,7 +3,7 @@ import {buildRequestLink, createRequestKeys} from '../lib/requestProtocol.mjs';
 import {nameForId} from '../lib/secretName.js';
 import {addRequestEntry, answerLinkFor, canStoreRequests, loadRequestEntries, type RequestEntry} from '../lib/requestStore.js';
 import {watchRequests} from '../lib/requestWatch.js';
-import {showLinkReady} from './show-link-ready.ts';
+import {loadStyles, showLinkReady} from './show-link-ready.ts';
 
 const beacon = (event: string) => {
     fetch(`/pv?e=${event}`, {keepalive: true, credentials: 'omit'}).catch(() => {});
@@ -95,6 +95,8 @@ if (formEl && template) {
     let card: HTMLElement | undefined;
     let currentId: string | undefined;
     let pendingOpen: RequestEntry | undefined;
+    let countdown: number | undefined;
+    let cardStatus: string | undefined;
 
     const openAnswer = (entry: RequestEntry) => {
         rememberOpenRequest(undefined);
@@ -114,6 +116,7 @@ if (formEl && template) {
             if (!card || !currentId) return;
             const entry = entries[0];
             const status = statusOf(currentId);
+            cardStatus = status;
             const live = status === 'checking' || status === 'waiting';
             const secondsLeft = entry ? Math.round((entry.expiresAt - Date.now()) / 1000) : 0;
             card.querySelector('[data-link-title]')!.textContent = live
@@ -129,6 +132,8 @@ if (formEl && template) {
             card.querySelector<HTMLElement>('.link-copy-control')!.hidden = !live;
             copyMessageBtn.hidden = !live;
             card.querySelector<HTMLElement>('.link-warning')!.hidden = !live;
+            card.querySelector<HTMLElement>('[data-waiting]')?.toggleAttribute('hidden', status !== 'waiting');
+            if (!live) clearInterval(countdown);
             pendingOpen = status === 'answered' ? entry : undefined;
             openBtn.hidden = status !== 'answered';
             openWhenBack();
@@ -148,6 +153,7 @@ if (formEl && template) {
             currentId = undefined;
             pendingOpen = undefined;
             card = undefined;
+            clearInterval(countdown);
             openBtn.hidden = true;
             copyMessageBtn.hidden = true;
             rememberOpenRequest(undefined);
@@ -177,6 +183,29 @@ if (formEl && template) {
         if (myLink) myLink.textContent = 'Track it in My Secrets';
         card = clone;
         watch.start();
+
+        const waiting = document.querySelector<HTMLTemplateElement>('#request-waiting-template')?.content.firstElementChild?.cloneNode(true) as HTMLElement | undefined;
+        if (!waiting) return;
+        await loadStyles('my-secrets-styles', () => import('../styles/mySecrets.css?raw')).catch(() => {});
+        if (card !== clone) return;
+        const checkBtn = waiting.querySelector<HTMLButtonElement>('[data-check]')!;
+        const checkLabel = waiting.querySelector<HTMLElement>('[data-check-label]')!;
+        const showCountdown = () => {
+            const seconds = watch.secondsToNextCheck();
+            if (!checkBtn.disabled && seconds !== undefined) checkLabel.textContent = `${seconds}s`;
+        };
+        checkBtn.addEventListener('click', async () => {
+            checkBtn.disabled = true;
+            checkLabel.textContent = 'Checking…';
+            await watch.checkNow();
+            checkBtn.disabled = false;
+            showCountdown();
+        });
+        waiting.hidden = cardStatus !== 'waiting';
+        clone.querySelector('.link-ready-copy')!.append(waiting);
+        clearInterval(countdown);
+        if (cardStatus === 'waiting' || cardStatus === 'checking') countdown = window.setInterval(showCountdown, 1000);
+        showCountdown();
     };
 
     formEl.addEventListener('submit', async (event) => {

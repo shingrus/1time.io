@@ -116,7 +116,12 @@ if (listEl && emptyEl) {
     loadingEl?.remove();
 
     let requestsActive = false;
+    const secretsHeading = document.querySelector<HTMLElement>('[data-my-secrets-heading]');
+    const showSecretsHeading = () => {
+        if (secretsHeading) secretsHeading.hidden = !requestsActive || !entries.length;
+    };
     const secretsGone = () => {
+        showSecretsHeading();
         if (!requestsActive) showEmpty();
     };
 
@@ -124,6 +129,7 @@ if (listEl && emptyEl) {
         let syncRequests: (() => void) | undefined;
         const showRequests = () => {
             requestsActive = true;
+            showSecretsHeading();
             emptyEl.hidden = true;
             if (createBtn) createBtn.hidden = false;
             if (syncRequests) {
@@ -132,6 +138,7 @@ if (listEl && emptyEl) {
             }
             syncRequests = mountRequests(() => {
                 requestsActive = false;
+                showSecretsHeading();
                 if (!entries.length) showEmpty();
             });
         };
