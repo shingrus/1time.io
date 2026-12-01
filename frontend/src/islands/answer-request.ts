@@ -16,6 +16,8 @@ if (form) {
     }
     const message = form.querySelector<HTMLTextAreaElement>('#answerMessage')!;
     const sendBtn = form.querySelector<HTMLButtonElement>('[data-send]')!;
+    const sendLabel = form.querySelector<HTMLElement>('[data-send-label]')!;
+    const shortcutHint = form.querySelector<HTMLElement>('[data-shortcut-hint]')!;
     const sendError = form.querySelector<HTMLElement>('[data-send-error]')!;
 
     const show = (visible: State) => {
@@ -48,9 +50,23 @@ if (form) {
             }
         })();
         const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000));
-        void Promise.race([answered, timeout]).then((isGone) => show(isGone ? 'gone' : 'compose'));
+        void Promise.race([answered, timeout]).then((isGone) => {
+            show(isGone ? 'gone' : 'compose');
+            if (!isGone) message.focus({preventScroll: true});
+        });
         message.addEventListener('input', () => {
             sendBtn.disabled = sending || message.value.length === 0;
+            if (sendBtn.disabled || !shortcutHint.hidden || !window.matchMedia('(pointer: fine)').matches) return;
+            const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+            shortcutHint.textContent = isMac ? '⌘↵' : 'Ctrl+↵';
+            shortcutHint.hidden = false;
+            sendBtn.title = `${isMac ? '⌘' : 'Ctrl'}+Enter`;
+        });
+        form.addEventListener('keydown', (event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault();
+                if (!sendBtn.disabled) form.requestSubmit(sendBtn);
+            }
         });
 
         form.addEventListener('submit', async (event) => {
@@ -60,7 +76,7 @@ if (form) {
             sending = true;
             message.readOnly = true;
             sendBtn.disabled = true;
-            sendBtn.textContent = 'Sending...';
+            sendLabel.textContent = 'Sending...';
             sendError.toggleAttribute('hidden', true);
 
             let posted = false;
@@ -117,7 +133,7 @@ if (form) {
             sendError.textContent = 'Could not send. Please try again.';
             sendError.toggleAttribute('hidden', false);
             sendBtn.disabled = message.value.length === 0;
-            sendBtn.textContent = 'Encrypt and send';
+            sendLabel.textContent = 'Encrypt and send';
         });
     }
 }

@@ -16,28 +16,35 @@ const description = 'Someone asked you to send them a secret. It is encrypted in
     ogImage="/1time-og-r.png"
     ogImageAlt={`${siteHost}: you were asked for a one-time secret`}
 >
+    <InlineCss slot="head" name="home" />
     <InlineCss slot="head" name="view" />
 
     <form id="answer-request-form" autocomplete="off">
-        <div class="confirm-gate" data-state="compose" hidden>
-            <h1 class="confirm-gate-title">Someone asked you to send them a secret</h1>
-            <div class="alert alert-warning">
-                Only send it if you know who asked you for it. 1time.io never asks for your passwords.
+        <div class="share-card" data-state="compose" hidden>
+            <h1 class="share-title">Someone asked you to send them a secret</h1>
+            <div class="share-options-panel">
+                <div class="share-settings-card">
+                    <textarea
+                        class="form-textarea secret-textarea"
+                        id="answerMessage"
+                        aria-label="Secret to send"
+                        autocomplete="off"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        placeholder="Type the password or secret here"
+                        rows="5"
+                    ></textarea>
+                </div>
+                <div class="share-options-controls">
+                    <div class="share-submit">
+                        <button class="btn btn-primary btn-lg" type="submit" data-send disabled>
+                            <span><span class="btn-label" data-send-label>Encrypt and send</span><kbd class="btn-kbd" data-shortcut-hint aria-hidden="true" hidden></kbd></span>
+                        </button>
+                    </div>
+                </div>
             </div>
-            <div class="form-field">
-                <textarea
-                    class="form-textarea"
-                    id="answerMessage"
-                    aria-label="Secret to send"
-                    autocomplete="off"
-                    autocapitalize="none"
-                    spellcheck="false"
-                    placeholder="Type the password or secret here"
-                    rows="5"
-                ></textarea>
-            </div>
-            <div class="alert alert-warning" data-send-error role="alert" hidden></div>
-            <button class="btn btn-success btn-lg" type="submit" data-send disabled>Encrypt and send</button>
+            <p class="form-help form-help-error share-form-error" data-send-error role="alert" hidden></p>
+            <p class="form-help share-note">Only send it if you know who asked you for it. 1time.io never asks for your passwords.</p>
         </div>
 
         <div class="confirm-gate" data-state="sent" hidden>
