@@ -17,6 +17,7 @@ Implement:
 4. `readFileLink(link, {passphrase?}) → {name, type, size, bytes, viewsLeft}`
 5. `checkStatus(host, ids) → {id: exists}` (optional)
 6. `checkCompatibility(host) → bool` (recommended)
+7. Requesting a secret from someone else (optional, section 9)
 
 ## Hard rules
 
@@ -150,6 +151,7 @@ Same request body as `/api/get`. Success is binary and every failure is JSON, so
 
 Up to 128 ids; extra and malformed ids are silently dropped.
 Response: `{"status":"ok","secrets":{"<id>":true}}`. `true` means still available, `false` means read or expired.
+Request ids (section 9) can be mixed in; the response then also carries `pending`.
 
 ### POST /api/ss (capabilities)
 
@@ -163,6 +165,7 @@ Before saving, confirm `saveSchemes` contains `3`. If it does not, the host is t
 - `saveSecret` request body: 25 MiB (about 18 MiB of plaintext after encryption and base64)
 - File size (plaintext): just under 250 MiB; 64 KiB is reserved for the IV, tag and multipart overhead. A chunked upload is at most 63 slices of 4 MiB. A single-request (multipart) upload is capped at exactly 100 MiB of body by the CDN, so files over about 100 MiB must be sent in slices
 - `get` and `getFile` request body: 1 KiB
+- Requests (section 9): 1 second to 7 days; `request` body 1 KiB; `answer` body 25 MiB; both share the text-save rate limit
 - `secretStatus`: 128 ids, 8 KiB
 - Rate limit, text saves: about 45 per minute per IP, burst 10, then `429`
 - Rate limit, `saveFile` requests (each slice counts): about 120 per minute per IP, burst 63, then `429`
@@ -233,6 +236,94 @@ V5: link parsing
 - [ ] `?src=` and `User-Agent` are set: `?src=dev` and `1time-dev-client/0.1` while building, your app's short name before release
 - [ ] The released `User-Agent` carries a contact URL: `MyApp/1.2 (+https://myapp.example)`
 - [ ] No key, passphrase, readToken or link appears in logs, analytics or crash reports
+
+## 9. Request a secret (optional)
+
+The reverse flow: you create a link, someone else types a secret into it, and only you can read the answer, once. Text only. Hosted 1time.io has the `/r/` page; self-hosted builds ship the API but not the page.
+
+Two keys, both from the alphabet in section 1:
+
+- `requestKey`: 22 characters. 20 random characters followed by a 2-character expiry code. It goes in the link, so the answerer has it.
+- `requesterKey`: 20 random characters. It never leaves the requester.
+
+Expiry code, from the request's lifetime:
+
+    day  = ceil((nowMs + duration * 1000) / 86400000) mod 3968
+    code = alphabet[floor(day / 62)] + alphabet[day mod 62]
+
+Derived values:
+
+1. HKDF-SHA256 with `ikm = UTF-8(requestKey)` (all 22 characters) and `salt = UTF-8("onetimelink:request:v2")`:
+   - `info = "id"`, 17 bytes; base64url of them is `id` (23 characters)
+   - `info = "answer"`, 32 bytes; lowercase hex of them is `answerToken`
+2. `answerTokenHash = lowercase_hex(SHA-256(UTF-8(answerToken)))`
+3. `readToken` and `readTokenHash`: exactly as in section 1, with `fullSecretKey = requesterKey`
+
+Links:
+
+- Request link, sent to the other person: `https://{host}/r/#{requestKey}`
+- Answer link, for the requester's own browser: `https://{host}/v/#r.{requestKey}{requesterKey}{id}`. Treat it like a key; never send it anywhere.
+
+### POST /api/request (requester)
+
+    {
+      "id": "<23 chars>",
+      "readTokenHash": "<64 lowercase hex>",
+      "answerTokenHash": "<64 lowercase hex>",
+      "duration": 259200,
+      "expiry": "<the 2-character expiry code>"
+    }
+
+- `duration`: seconds, `1` to `604800` (7 days). Validate it yourself: an out-of-range value is replaced by `86400` before the expiry check, so it normally fails with `clock`.
+- `200 {"status":"ok","newId":"<id>"}`: created. Store `requestKey`, `requesterKey` and `id` locally; they cannot be recovered.
+- `200 {"status":"exists","newId":"0"}`: the id is taken or was used in the last weeks. Generate new keys and try again.
+- `200 {"status":"clock","newId":"0"}`: the expiry code is more than a day away from the server's clock. Nothing was stored. Fix the clock.
+- `200 {"status":"error","newId":"0"}`: malformed request or server error.
+- `503 {"status":"retry"}`: safe to retry.
+
+To withdraw a request that is still waiting, post `{"id": "<id>", "cancel": "<readToken>"}` to the same endpoint. It answers `ok`, `no message` (already answered, cancelled or expired) or `wrong key`.
+
+### POST /api/answer (the person with the request link)
+
+Before posting, parse the link: the fragment must be exactly 22 alphabet characters, and its expiry code must be current. With `today = floor(nowMs / 86400000)` and `distance = (day − today) mod 3968` (non-negative), the link is valid when `distance` is `0` to `10`, or `3967`. Otherwise show it as expired without calling the API.
+
+Encrypt the text exactly as in section 2 with `fullSecretKey = requestKey` (the ordinary `onetimelink:v2` salt and `encrypt` info), then:
+
+    {"id": "<23 chars>", "answerToken": "<64 lowercase hex>", "secretMessage": "<base64url iv>.<base64url ciphertext+tag>"}
+
+- `200 {"status":"ok","expiresIn":…}`: stored until the requester reads it or the request's time runs out (`expiresIn` seconds).
+- `200 {"status":"no message"}`: already answered, cancelled or expired.
+- `200 {"status":"wrong key"}`: the link is damaged.
+- `200 {"status":"error"}`: malformed request or server error.
+- `503 {"status":"retry"}`: safe to retry.
+
+A request accepts one answer. After a timeout or network error the answer may have been stored; a second attempt then returns `no message`, so say that it may have gone through instead of reporting a failure.
+
+### Waiting for and reading the answer (requester)
+
+Poll `/api/secretStatus` with the request `id`. When any request id is included, the response also carries `pending`:
+
+    {"status":"ok","secrets":{"<id>":true},"pending":["<id>", "..."]}
+
+- `secrets[id]` is `true`: an answer is waiting.
+- `id` is in `pending`: still waiting for an answer.
+- Neither: expired, cancelled or already read.
+- No `pending` field at all: the host predates requests; treat the request as still waiting.
+
+Read the answer with `/api/get` (section 4): `{"id": "<id>", "hashedKey": "<readToken>"}`. On hosted 1time.io call it as `/api/get?r=1`, which only marks the read as a request read in our statistics. Decrypt `cryptedMessage` with `fullSecretKey = requestKey`. It is one view, and the same retry rule applies.
+
+Vectors:
+
+    requestKey       K7bQ2mXp9vRt4nLw8zYcFM
+    id               MtxwP6-02-Co0y_jndcqfwo
+    answerToken      102b1be909f7e99646ea454b7e8bd0fb8939b0e437060fb926ed9622f2b4febb
+    answerTokenHash  eb0a05e18675e22822169c92a6aff135fc16bd3e7266573dba483c364ef2f298
+
+    requesterKey     Zp3xVn8QwLr5TcYb2MkD
+    readToken        4d2c8d0003da635eeff3e7e3294c0cb0a0e35aa97303f02245c52de005aa7d22
+    readTokenHash    57433359823d4e40cc260882a14a9e40a793c1a5f07c76b7b9b96a2748ad6d78
+
+    nowMs 1796126400000, duration 259200  →  day 952, expiry code PW
 
 ## Versioning
 
