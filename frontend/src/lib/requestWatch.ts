@@ -53,6 +53,7 @@ export function watchRequests(options: RequestsWatchOptions) {
     const statuses = new Map<string, RequestStatus>();
     let answerArrived = false;
     let timer: number | undefined;
+    let nextCheckAt = 0;
     let inFlight = false;
     const openNotifications = new Set<Notification>();
     let generation = 0;
@@ -169,7 +170,11 @@ export function watchRequests(options: RequestsWatchOptions) {
 
     const startTimer = () => {
         stopTimer();
-        timer = window.setInterval(() => void refresh(), REFRESH_MS);
+        nextCheckAt = Date.now() + REFRESH_MS;
+        timer = window.setInterval(() => {
+            nextCheckAt = Date.now() + REFRESH_MS;
+            void refresh();
+        }, REFRESH_MS);
     };
 
     notifyBtn.addEventListener('click', async () => {
@@ -187,6 +192,12 @@ export function watchRequests(options: RequestsWatchOptions) {
     });
 
     return {
+        secondsToNextCheck: () => (timer ? Math.max(0, Math.ceil((nextCheckAt - Date.now()) / 1000)) : undefined),
+        async checkNow() {
+            if (entries.length === 0) return;
+            await refresh();
+            if (timer) startTimer();
+        },
         sync() {
             entries = loadRequestEntries().filter(matches);
             render();

@@ -2,7 +2,7 @@ import {Constants, copyTextToClipboard, formatRemaining} from '../lib/util.js';
 import {parseSecretLink} from '../lib/protocol.mjs';
 import {isSelfHosted} from '../lib/siteConfig.js';
 
-const loadStyles = async (id: string, importer: () => Promise<{default: string}>) => {
+export const loadStyles = async (id: string, importer: () => Promise<{default: string}>) => {
     if (document.getElementById(id)) return;
     const {default: css} = await importer();
     const style = document.createElement('style');
