@@ -86,9 +86,17 @@ function generateUuid(): string {
 function generateKey(format: KeyFormat, length: number): string {
     if (format === 'hex') return generateFromBits(length, 4, HEX_ALPHABET);
     const unusedTailBits = BASE64_UNUSED_TAIL_BITS[length % 4]!;
-    if (format === 'base64') return generateFromBits(length, 6, BASE64_ALPHABET + '+/', unusedTailBits);
+    if (format === 'base64') {
+        return generateFromBits(length, 6, BASE64_ALPHABET + '+/', unusedTailBits) + '='.repeat((4 - (length % 4)) % 4);
+    }
     if (format === 'base64url') return generateFromBits(length, 6, BASE64_ALPHABET + '-_', unusedTailBits);
     return generateUuid();
+}
+
+function decodableLength(format: KeyFormat, length: number): number {
+    if (format === 'hex') return length - (length % 2);
+    if ((format === 'base64' || format === 'base64url') && length % 4 === 1) return length - 1;
+    return length;
 }
 
 function keyEntropy(format: KeyFormat, length: number): number {
@@ -208,9 +216,14 @@ if (root) {
         if (mode === 'password') {
             generated = format === 'alphanumeric' ? generatePassword(length, options) : generateKey(format, length);
         } else {
-            const words = await loadWordlist();
-            passphraseWordlistSize = words.length;
-            generated = generatePassphrase(words, wordCount, separator, capitalize, includeNumber);
+            try {
+                const words = await loadWordlist();
+                passphraseWordlistSize = words.length;
+                generated = generatePassphrase(words, wordCount, separator, capitalize, includeNumber);
+            } catch {
+                wordlistPromise = null;
+                generated = '';
+            }
         }
         renderGenerated();
     };
@@ -250,14 +263,21 @@ if (root) {
         tab.addEventListener('click', () => setMode(tab.dataset.modeTab as 'password' | 'passphrase'));
     }
 
-    lengthInput.addEventListener('input', () => {
-        length = Number(lengthInput.value);
+    const applyLength = (raw: number) => {
+        length = decodableLength(format, raw);
+        lengthInput.value = String(length);
         lengthDisplay.textContent = String(length);
+    };
+
+    lengthInput.addEventListener('input', () => {
+        applyLength(Number(lengthInput.value));
         void generate();
     });
 
     formatSelect?.addEventListener('change', () => {
         format = formatSelect.value as KeyFormat;
+        lengthInput.step = format === 'hex' ? '2' : '1';
+        applyLength(length);
         charsetBoxes.toggleAttribute('hidden', format !== 'alphanumeric');
         lengthRow.toggleAttribute('hidden', format === 'uuid');
         void generate();
