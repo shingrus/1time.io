@@ -264,7 +264,8 @@ if (root) {
     }
 
     const applyLength = (raw: number) => {
-        length = decodableLength(format, raw);
+        const snapped = decodableLength(format, raw);
+        length = snapped < raw && raw > length ? raw + 1 : snapped;
         lengthInput.value = String(length);
         lengthDisplay.textContent = String(length);
     };

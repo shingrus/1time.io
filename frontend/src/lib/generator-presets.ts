@@ -244,10 +244,10 @@ export const PRESETS: Record<string, GeneratorPreset> = {
             {q: 'How often should I rotate API keys?', a: 'Rotate immediately if a key is exposed (committed to a public repo, shared in an unencrypted channel). For routine rotation, every 90 days is a common policy. Automated rotation through a secrets manager is ideal. Always have a plan for rotating keys without downtime — most services support having two active keys simultaneously for this purpose.'},
         ],
         meta: {
-            title: `API Key Generator — Random, URL-Safe Keys & Tokens | ${siteHost}`,
+            title: 'API Key & Secret Key Generator: Hex, Base64, UUID',
             description: 'Generate a random API key or secret key in hex, Base64 or UUID format. Made in your browser with Web Crypto and never sent to a server.',
-            ogTitle: `API Key Generator — Random, URL-Safe Keys & Tokens | ${siteHost}`,
-            ogDescription: 'Generate random API keys and tokens in your browser. Cryptographically secure and instant.',
+            ogTitle: `API Key & Secret Key Generator: Hex, Base64, UUID | ${siteHost}`,
+            ogDescription: 'Generate a random API key or secret key in hex, Base64 or UUID format. Made in your browser and never sent to a server.',
             ogImageAlt: 'API Key Generator',
         },
         breadcrumb: [
