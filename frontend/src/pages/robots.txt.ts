@@ -5,7 +5,7 @@ const AGENTS = ['*', 'GPTBot', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot', 'G
 
 export const GET: APIRoute = () => {
     const body = [
-        ...AGENTS.flatMap((agent) => [`User-Agent: ${agent}`, 'Allow: /', 'Disallow: /my-secrets/', '']),
+        ...AGENTS.flatMap((agent) => [`User-Agent: ${agent}`, 'Allow: /', '']),
         // A self-hosted instance ships no sitemap: it is a tool, not a site to rank.
         ...(isSelfHosted() ? [] : [`Sitemap: ${absoluteUrl('/sitemap.xml')}`, '']),
     ].join('\n');

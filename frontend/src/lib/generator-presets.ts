@@ -52,6 +52,7 @@ export interface GeneratorPreset {
     mode: 'password' | 'passphrase';
     options: CharsetOptions;
     wordCount?: number;
+    keyFormats?: boolean;
     seoHeading: string;
     seoText: string;
     keyFacts?: string[];
@@ -89,7 +90,7 @@ export const PRESETS: Record<string, GeneratorPreset> = {
         ],
         meta: {
             title: `Strong Password Generator — Free & Secure | ${siteHost}`,
-            description: 'Generate strong, random passwords instantly in your browser. Cryptographically secure, nothing sent to a server. Choose length, symbols, or passphrases. Free and open source.',
+            description: 'Generate strong, random passwords in your browser. Cryptographically secure, nothing sent to a server. Choose length, symbols or passphrases. Free, open source.',
             ogTitle: `Strong Password Generator — Free & Secure | ${siteHost}`,
             ogDescription: 'Generate strong, random passwords instantly in your browser. Cryptographically secure, nothing sent to a server.',
             ogImageAlt: 'Free Password Generator',
@@ -198,8 +199,8 @@ export const PRESETS: Record<string, GeneratorPreset> = {
             {q: 'What characters are allowed in a WiFi password?', a: 'WPA2 and WPA3 accept any printable ASCII character (codes 32–126) including letters, numbers, symbols, and spaces. The password must be between 8 and 63 characters. However, we recommend avoiding symbols because they are difficult to type on smart TVs, game consoles, and IoT device keyboards. A 16-character alphanumeric password is both compatible and highly secure.'},
         ],
         meta: {
-            title: `WiFi Password Generator — Random WPA2/WPA3 Secure Keys | ${siteHost}`,
-            description: 'Generate random WPA2/WPA3 WiFi passwords — easy to type on any device, no confusing symbols. Share securely via encrypted one-time link. Free, runs in your browser.',
+            title: `WiFi Password Generator — Random WPA2/WPA3 Secure Keys`,
+            description: 'Generate random WPA2/WPA3 WiFi passwords — easy to type on any device, no confusing symbols. Share securely via encrypted one-time link. Free, in your browser.',
             ogTitle: `WiFi Password Generator — Secure WPA2/WPA3 Keys | ${siteHost}`,
             ogDescription: 'Generate random WiFi passwords that are secure yet easy to type. Share via encrypted one-time link. Free, runs in your browser.',
             ogImageAlt: 'WiFi Password Generator',
@@ -221,29 +222,32 @@ export const PRESETS: Record<string, GeneratorPreset> = {
     '/api-key-generator': {
         path: '/api-key-generator',
         title: 'API Key Generator',
-        subtitle: 'Generate random API keys and tokens for your applications.',
+        subtitle: 'Generate random API keys, secret keys and tokens in your browser.',
         length: 32,
         mode: 'password',
         options: {uppercase: true, lowercase: true, numbers: true, symbols: false},
-        seoHeading: 'Generate Random API Keys and Tokens',
-        seoText: 'API keys and tokens need to be long, random, and unpredictable. Our API key generator creates cryptographically random strings using the Web Crypto API built into your browser — the same randomness source used for TLS encryption. The default 32-character alphanumeric format works with virtually any API or service. No symbols by default to avoid URL-encoding issues. Everything is generated client-side — your keys never touch a server. Need to share the key securely? Use the built-in share button to create an encrypted one-time link.',
+        keyFormats: true,
+        seoHeading: 'Generate Random API Keys, Secret Keys and Tokens',
+        seoText: 'API keys and tokens need to be long, random, and unpredictable. Our API key generator creates cryptographically random strings using the Web Crypto API built into your browser — the same randomness source used for TLS encryption. The default 32-character alphanumeric format works with virtually any API or service. No symbols by default to avoid URL-encoding issues. Use the format menu to switch to hex, Base64, Base64url or UUID v4. Everything is generated client-side — your keys never touch a server. Need to share the key securely? Use the built-in share button to create an encrypted one-time link.',
         seoSections: [
             {heading: 'What are API keys used for?', text: 'API keys serve as authentication tokens for machine-to-machine communication. They identify your application when calling external services — payment processors, cloud platforms, email delivery services, databases, and third-party integrations. Unlike user passwords, API keys are typically stored in environment variables, configuration files, or secrets managers and are never typed by hand. This is why length and randomness matter more than memorability. A 32-character alphanumeric key provides about 190 bits of entropy — far more than any attacker can brute-force.'},
             {heading: 'API key best practices', text: 'Never hard-code API keys in source code — they end up in version control history even if you delete them later. Use environment variables or a secrets manager (AWS Secrets Manager, HashiCorp Vault, Doppler). Rotate keys periodically and immediately if a key is exposed. Use different keys for development, staging, and production environments. Set the most restrictive permissions possible for each key. Monitor API key usage for anomalies. When sharing keys with team members, use encrypted one-time links instead of Slack messages or emails that remain in chat history.'},
             {heading: 'How to share API keys with your team', text: 'Sharing API keys through Slack, email, or team chat is one of the most common security mistakes in software development. These messages persist in search history, backups, and third-party data exports. Instead, use the "Share as link" button above to create an encrypted one-time link. The recipient clicks the link, copies the key, and the link self-destructs. The key is encrypted end-to-end so even our server never sees the plaintext. For ongoing team access, use a secrets manager that provides audit logs and role-based access control.'},
-            {heading: 'Token formats for different use cases', text: 'Different systems expect different token formats. For general API keys, 32-character alphanumeric strings (our default) work everywhere. For URL-safe tokens, avoid symbols since characters like + and / need percent-encoding. For JWT secrets, use 32+ characters for HMAC-SHA256. For database passwords, 24-32 alphanumeric characters are typical. For webhook signing secrets, 32-64 characters is standard. Adjust the length slider above based on your needs — when in doubt, longer is better.'},
+            {heading: 'Secret key generator: hex, Base64 and UUID formats', text: 'Pick the format your system expects. Alphanumeric (the default) uses 62 characters, so 32 characters give about 190 bits. Hex uses 4 bits per character: 64 hex characters are 256 bits, the usual size for an HMAC-SHA256 or JWT secret, or an AES-256 key written as hex. 32 hex characters are 128 bits. Base64 carries 6 bits per character, so length 43 covers 256 bits. Standard Base64 adds one = of padding to that (44 characters in all), while Base64url has no padding. Base64url swaps + and / for - and _, so the key is safe in URLs and file names. UUID v4 has 122 random bits. It is an identifier format that works as a random token, but it is shorter than a 256-bit key. Adjust the length slider for hex, Base64 and Base64url.'},
         ],
         faq: [
+            {q: 'How do I generate a 256-bit secret key?', a: 'Choose Hex and set the length to 64, or choose Base64 (or Base64url) and set the length to 43. Standard Base64 then ends with one =. Both give exactly 256 bits, which is 32 bytes. Use the same key length your algorithm asks for, for example 32 bytes for AES-256 or HMAC-SHA256.'},
+            {q: 'What is the difference between an API key and a secret key?', a: 'An API key identifies your application to a service. A secret key is used to sign or encrypt data, for example a JWT signing secret, a webhook signing secret or an encryption key. Both should be long and random, and neither should be committed to source code. The difference is how they are used, not how they are generated.'},
             {q: 'Why 32 characters by default?', a: 'A 32-character alphanumeric string provides about 190 bits of entropy — well beyond the 128-bit security level recommended for cryptographic keys. 32 characters is also a common convention for API keys (matching the hex representation of a 128-bit value) and is accepted by virtually all services.'},
             {q: 'Why no symbols in API keys?', a: 'Symbols cause problems in many technical contexts. They require URL-encoding in query strings, can break shell scripts if not properly quoted, and may be rejected by systems that expect alphanumeric-only tokens. At 32 characters, the entropy from alphanumeric characters alone is more than sufficient.'},
             {q: 'Is it safe to generate API keys in a browser?', a: 'Yes. This generator uses the Web Crypto API (crypto.getRandomValues), the same cryptographically secure random number generator your browser uses for HTTPS connections. The key is generated in your browser\'s memory and never transmitted anywhere. You can disconnect from the internet and the generator still works.'},
             {q: 'How often should I rotate API keys?', a: 'Rotate immediately if a key is exposed (committed to a public repo, shared in an unencrypted channel). For routine rotation, every 90 days is a common policy. Automated rotation through a secrets manager is ideal. Always have a plan for rotating keys without downtime — most services support having two active keys simultaneously for this purpose.'},
         ],
         meta: {
-            title: `API Key Generator — Random, URL-Safe Keys & Tokens | ${siteHost}`,
-            description: 'Generate a random API key or token instantly: 32 characters by default, adjustable length, URL-safe. Made in your browser with Web Crypto — never sent to a server.',
-            ogTitle: `API Key Generator — Random, URL-Safe Keys & Tokens | ${siteHost}`,
-            ogDescription: 'Generate random API keys and tokens in your browser. Cryptographically secure and instant.',
+            title: 'API Key & Secret Key Generator: Hex, Base64, UUID',
+            description: 'Generate a random API key or secret key in hex, Base64 or UUID format. Made in your browser with Web Crypto and never sent to a server.',
+            ogTitle: `API Key & Secret Key Generator: Hex, Base64, UUID | ${siteHost}`,
+            ogDescription: 'Generate a random API key or secret key in hex, Base64 or UUID format. Made in your browser and never sent to a server.',
             ogImageAlt: 'API Key Generator',
         },
         breadcrumb: [

@@ -9,7 +9,7 @@ interface RouteEntry {
 }
 
 const coreRoutes: RouteEntry[] = [
-    {path: '/', priority: 1.0, changefreq: 'weekly', lastmod: '2026-11-25'},
+    {path: '/', priority: 1.0, changefreq: 'weekly', lastmod: '2026-12-02'},
     {path: '/secure-file-sharing/', priority: 0.9, changefreq: 'weekly', lastmod: '2026-11-12'},
     {path: '/chrome-extension/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-07-23'},
     {path: '/developers/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-11-30'},
@@ -21,7 +21,7 @@ const coreRoutes: RouteEntry[] = [
     {path: '/password-generator-15-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-10-05'},
     {path: '/password-generator-16-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-09-26'},
     {path: '/wifi-password-generator/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-07-15'},
-    {path: '/api-key-generator/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-09-26'},
+    {path: '/api-key-generator/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-12-02'},
     {path: '/share-password-securely/', priority: 0.9, changefreq: 'weekly', lastmod: '2026-10-24'},
     {path: '/request-password-securely/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-11-30'},
     {path: '/share-passwords-with-qr-code/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-03-31'},

@@ -10,18 +10,37 @@ const selfHosted = isSelfHosted();
 const title = `One-Time Secret: Send Passwords & Files via One-Time Link`;
 const description = 'Send a password, API key or file as a one-time secret link. Encrypted in your browser, opened once, then deleted. Free, no signup, open source.';
 
-const jsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'WebApplication',
-    name: siteHost,
-    url: siteUrl,
-    description: 'Send a password, API key or file as a one-time secret link. Encrypted in your browser, opened once, then deleted. Free, no signup, open source.',
-    applicationCategory: 'SecurityApplication',
-    operatingSystem: 'Any',
-    dateModified: '2026-11-22',
-    offers: {'@type': 'Offer', price: '0', priceCurrency: 'USD'},
-    featureList: 'End-to-end encryption, One-time secret links, Password sharing, API key sharing, Encrypted file sharing, QR code sharing, Auto-expiry, CLI, Zero-knowledge architecture, Self-hosted',
-};
+const faqItems = [
+    {question: 'What is a one-time secret?', answer: 'A one-time secret is a password, API key or note sent as a link that opens once. After it is read, the server deletes it and the link stops working. It is also called a single-use, self-destructing or disappearing link.'},
+    {question: `Can ${siteHost} read my secret?`, answer: 'No. It is encrypted in your browser with AES-256-GCM, and the key stays in the part of the link after the #, which is never sent to the server. The code is open source, so anyone can check this.'},
+    {question: 'What happens if nobody opens the link?', answer: 'It expires after the time you chose, from 1 hour to 30 days, and the encrypted data is deleted.'},
+    {question: 'Can I send the link by email, Slack or WhatsApp?', answer: 'Yes. A link preview does not use it up: the secret is shown only when the recipient clicks to reveal it. Until then, anyone who has the link can open it, so for extra protection add a passphrase and send it another way.'},
+    {question: 'Is it free, and do I need an account?', answer: 'It is free, with no signup for you or the recipient. It works in any browser, including on a phone.'},
+];
+
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'WebApplication',
+        name: siteHost,
+        url: siteUrl,
+        description: 'Send a password, API key or file as a one-time secret link. Encrypted in your browser, opened once, then deleted. Free, no signup, open source.',
+        applicationCategory: 'SecurityApplication',
+        operatingSystem: 'Any',
+        dateModified: '2026-12-02',
+        offers: {'@type': 'Offer', price: '0', priceCurrency: 'USD'},
+        featureList: 'End-to-end encryption, One-time secret links, Password sharing, API key sharing, Encrypted file sharing, QR code sharing, Auto-expiry, CLI, Zero-knowledge architecture, Self-hosted',
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        mainEntity: faqItems.map((item) => ({
+            '@type': 'Question',
+            name: item.question,
+            acceptedAnswer: {'@type': 'Answer', text: item.answer},
+        })),
+    },
+];
 ---
 <BaseLayout
     title={title}
@@ -92,38 +111,6 @@ const jsonLd = {
                     </div>
                     <p>Send encrypted files through one-time download links without exposing filenames or contents.</p>
                 </a>
-                <a href="/password-generator/" class="feature-card feature-card-link">
-                    <div class="feature-card-header">
-                        <div class="feature-card-icon" aria-hidden="true">&#x1f511;</div>
-                        <h2>Password Generator</h2>
-                    </div>
-                    <p>Create a strong, high-entropy password in your browser for critical accounts.</p>
-                </a>
-                <a href="/share-passwords-with-qr-code/" class="feature-card feature-card-link">
-                    <div class="feature-card-header">
-                        <div class="feature-card-icon" aria-hidden="true">&#x1f4f1;</div>
-                        <h2>QR Code Sharing</h2>
-                    </div>
-                    <p>Reveal a one-time QR code for nearby or cross-device password sharing.</p>
-                </a>
-                <a href="https://www.npmjs.com/package/@1time/cli" class="feature-card feature-card-link" target="_blank" rel="noopener noreferrer">
-                    <div class="feature-card-header">
-                        <div class="feature-card-icon" aria-hidden="true">&#x1f4bb;</div>
-                        <h2>CLI</h2>
-                    </div>
-                    <p>Share secrets from your terminal. <code style="font-size:0.85em">printf 'secret' | 1time send</code></p>
-                </a>
-                <a href="/chrome-extension/" class="feature-card feature-card-link">
-                    <div class="feature-card-header">
-                        <div class="feature-card-icon" aria-hidden="true">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block">
-                                <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/>
-                            </svg>
-                        </div>
-                        <h2>Browser Extension</h2>
-                    </div>
-                    <p>Select text and right-click, or type a secret in the toolbar popup, to get an encrypted one-time link. For Chrome, Edge, and Brave.</p>
-                </a>
             </div>
 
             <h2>How it works</h2>
@@ -134,25 +121,19 @@ const jsonLd = {
                 decrypted locally and — on a default one-time link — permanently deleted from our servers.
             </p>
 
-            <h2>How self-destructing links work</h2>
-            <p>
-                A <strong>self-destructing link</strong> — also called a one-time link, single-use link,
-                or disappearing link — is a URL that reveals its content a limited number of times, normally
-                just once. The recipient clicks, reads the secret, and the server permanently deletes the
-                data; the same one-time URL becomes a dead 404 forever after. {siteHost} generates these
-                one-time links for free. Both text and file links work once by default, with small optional
-                limits when a few people need access. End-to-end encryption happens in your browser,
-                so even we never see what you share. Whether you call it a self-destruct link, a one-time secret link,
-                or a disappearing message, the mechanism is the same: encrypt locally, share once,
-                destroy when the last allowed view is used. Learn more in our guide to{' '}
-                <a href="/blog/self-destructing-messages-explained/">how self-destructing links work</a>.
-            </p>
-
             <h2>Perfect for sharing</h2>
             <p>
                 Passwords, API keys, SSH keys, private notes, access tokens, WiFi passwords, two-factor backup
                 codes, database credentials, configuration secrets, or any text you need to share securely just once.
             </p>
+
+            <h2>Frequently asked questions</h2>
+            {faqItems.map((item) => (
+                <Fragment>
+                    <h3>{item.question}</h3>
+                    <p>{item.answer}</p>
+                </Fragment>
+            ))}
 
             <h2>Ways to share securely</h2>
             <nav class="seo-nav">
@@ -184,8 +165,9 @@ const jsonLd = {
                 <a href="/blog/is-slack-safe-for-passwords/">Is Slack Safe for Passwords?</a>
                 <a href="/blog/onetimesecret-alternative/">Is OneTimeSecret Safe?</a>
                 <a href="/blog/privnote-alternative/">1time.io vs Privnote</a>
+                <a href="/blog/self-destructing-messages-explained/">How Self-Destructing Links Work</a>
             </nav>
-            <p>Updated <time datetime="2026-11-22">Nov 22, 2026</time></p>
+            <p>Updated <time datetime="2026-12-02">Dec 2, 2026</time></p>
         </section>
         )}
     </div>

@@ -30,7 +30,7 @@ export interface BlogPost {
 }
 
 export const blogIndex = {
-    "title": "Password Security Blog — Guides on Encryption and Secure Sharing | 1time.io",
+    "title": "Password Security Blog: Encryption and Secure Sharing Guides",
     "description": "Guides on secure password sharing, self-destructing messages, and protecting sensitive data online. Learn best practices for zero-knowledge encryption.",
     "ogTitle": "Password Security Blog — Encryption and Secure Sharing | 1time.io",
     "ogDescription": "Guides on secure password sharing, self-destructing messages, and protecting sensitive data online.",
@@ -597,8 +597,8 @@ export const blogPosts: BlogPost[] = [
     },
     {
         "slug": "password-for-crypto-wallet",
-        "title": "How to Create a Strong Password for Your Crypto Wallet — 1time.io",
-        "description": "Learn why crypto wallets need the strongest passwords possible and how to generate one that resists brute-force attacks. Includes a free crypto-grade password generator.",
+        "title": "How to Create a Strong Password for Your Crypto Wallet",
+        "description": "Why crypto wallets need the strongest passwords, and how to generate one that resists brute-force attacks. Includes a free crypto-grade password generator.",
         "ogTitle": "How to Create a Strong Password for Your Crypto Wallet",
         "ogDescription": "Why crypto wallets need the strongest passwords and how to generate one.",
         "ogImageAlt": "Crypto Wallet Password Generator",
@@ -611,7 +611,7 @@ export const blogPosts: BlogPost[] = [
                 "@context": "https://schema.org",
                 "@type": "Article",
                 "headline": "How to Create a Strong Password for Your Crypto Wallet",
-                "description": "Learn why crypto wallets need the strongest passwords possible and how to generate one that resists brute-force attacks.",
+                "description": "Why crypto wallets need the strongest passwords, and how to generate one that resists brute-force attacks. Includes a free crypto-grade password generator.",
                 "datePublished": "2026-03-14",
                 "dateModified": "2026-03-21",
                 "author": {
@@ -852,7 +852,7 @@ export const blogPosts: BlogPost[] = [
     },
     {
         "slug": "quantum-safe-password-sharing",
-        "title": "Quantum-Safe Password Sharing — Why 1time.io Uses No RSA or ECC | 1time.io",
+        "title": "Quantum-Safe Password Sharing: Why We Use No RSA or ECC",
         "description": "Quantum-safe password sharing using pure symmetric encryption (AES-256-GCM + HKDF) — no RSA or ECC for a quantum computer to break. Free, no signup.",
         "ogTitle": "Quantum-Safe Password Sharing — No RSA, No ECC, No Problem",
         "ogDescription": "Quantum-safe password sharing using pure symmetric encryption (AES-256-GCM + HKDF) — no RSA or ECC for a quantum computer to break. Free, no signup.",
@@ -920,7 +920,7 @@ export const blogPosts: BlogPost[] = [
     {
         "slug": "secure-home-wifi-setup",
         "title": "How to Set Up a Secure Home WiFi Network — 1time.io",
-        "description": "Step-by-step guide to securing your home WiFi network. Covers strong passwords, WPA3, guest networks, and router settings. Includes a free WiFi password generator.",
+        "description": "Step-by-step guide to securing your home WiFi: strong passwords, WPA3, guest networks and router settings. Includes a free WiFi password generator.",
         "ogTitle": "How to Set Up a Secure Home WiFi Network",
         "ogDescription": "Step-by-step guide to WiFi security: strong passwords, WPA3, and router hardening.",
         "ogImageAlt": "Secure Home WiFi Setup",
@@ -933,7 +933,7 @@ export const blogPosts: BlogPost[] = [
                 "@context": "https://schema.org",
                 "@type": "Article",
                 "headline": "How to Set Up a Secure Home WiFi Network",
-                "description": "Step-by-step guide to securing your home WiFi network with strong passwords, WPA3, and proper router configuration.",
+                "description": "Step-by-step guide to securing your home WiFi: strong passwords, WPA3, guest networks and router settings. Includes a free WiFi password generator.",
                 "datePublished": "2026-02-20",
                 "dateModified": "2026-03-21",
                 "author": {
@@ -986,8 +986,8 @@ export const blogPosts: BlogPost[] = [
     },
     {
         "slug": "self-destructing-messages-explained",
-        "title": "Self-Destructing Links: How They Work + Free Generator | 1time.io",
-        "description": "Create a self-destructing link that deletes itself after one read. Free, end-to-end encrypted, zero-knowledge. Learn how self-destruct links work and generate one instantly.",
+        "title": "Self-Destructing Links: How They Work + Free Generator",
+        "description": "Create a self-destructing link that deletes itself after one read. Free, end-to-end encrypted, zero-knowledge. See how self-destruct links work.",
         "ogTitle": "Self-Destructing Links: How They Work + Free Generator",
         "ogDescription": "Generate a free self-destructing link. End-to-end encrypted, one-time access, permanently deleted after reading.",
         "ogImageAlt": "Self-Destructing Link Generator",
@@ -1000,7 +1000,7 @@ export const blogPosts: BlogPost[] = [
                 "@context": "https://schema.org",
                 "@type": "Article",
                 "headline": "Self-Destructing Links: How They Work + Free Generator",
-                "description": "Create a self-destructing link that deletes itself after one read. Learn how self-destruct links work and generate one for free.",
+                "description": "Create a self-destructing link that deletes itself after one read. Free, end-to-end encrypted, zero-knowledge. See how self-destruct links work.",
                 "datePublished": "2025-12-08",
                 "dateModified": "2026-04-14",
                 "author": {
@@ -1115,8 +1115,8 @@ export const blogPosts: BlogPost[] = [
     },
     {
         "slug": "share-secrets-from-terminal",
-        "title": "How to Share Secrets from the Terminal with End-to-End Encryption — 1time.io",
-        "description": "Use the 1time CLI to share passwords, API keys, and tokens from your terminal as encrypted one-time links. No browser needed — pipe in a secret, get a self-destructing link.",
+        "title": "Share Secrets from the Terminal with End-to-End Encryption",
+        "description": "Use the 1time CLI to share passwords, API keys and tokens from your terminal as encrypted one-time links. Pipe in a secret, get a self-destructing link.",
         "ogTitle": "How to Share Secrets from the Terminal with End-to-End Encryption",
         "ogDescription": "Share passwords and API keys from your terminal. Pipe in a secret, get an encrypted self-destructing link. No browser needed.",
         "ogImageAlt": "Share Secrets from the Terminal",
@@ -1129,7 +1129,7 @@ export const blogPosts: BlogPost[] = [
                 "@context": "https://schema.org",
                 "@type": "Article",
                 "headline": "How to Share Secrets from the Terminal with End-to-End Encryption",
-                "description": "Use the 1time CLI to share passwords, API keys, and tokens from your terminal as encrypted one-time links. No browser needed.",
+                "description": "Use the 1time CLI to share passwords, API keys and tokens from your terminal as encrypted one-time links. Pipe in a secret, get a self-destructing link.",
                 "datePublished": "2026-03-22",
                 "dateModified": "2026-03-22",
                 "author": {
@@ -1213,7 +1213,7 @@ export const blogPosts: BlogPost[] = [
     {
         "slug": "strong-email-password",
         "title": "How to Create a Strong Email Password — 1time.io",
-        "description": "Your email password is the master key to your digital life. Learn how to create one that cannot be cracked and why it matters more than any other password you have.",
+        "description": "Your email password is the master key to your digital life. Learn how to create one that cannot be cracked and why it matters more than any other password.",
         "ogTitle": "How to Create a Strong Email Password",
         "ogDescription": "Your email is the master key to your digital life. Learn how to protect it.",
         "ogImageAlt": "Strong Email Password",
@@ -1226,7 +1226,7 @@ export const blogPosts: BlogPost[] = [
                 "@context": "https://schema.org",
                 "@type": "Article",
                 "headline": "How to Create a Strong Email Password",
-                "description": "Your email password is the master key to your digital life. Learn how to create one that cannot be cracked.",
+                "description": "Your email password is the master key to your digital life. Learn how to create one that cannot be cracked and why it matters more than any other password.",
                 "datePublished": "2026-02-13",
                 "dateModified": "2026-03-20",
                 "author": {
