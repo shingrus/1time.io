@@ -29,7 +29,7 @@ Key facts:
 - [Password Generator](https://1time.io/password-generator/): Generate strong random passwords
 - [Passphrase Generator](https://1time.io/passphrase-generator/): Generate memorable passphrases
 - [WiFi Password Generator](https://1time.io/wifi-password-generator/): Create secure WiFi passwords
-- [API Key Generator](https://1time.io/api-key-generator/): Generate random API keys
+- [API Key Generator](https://1time.io/api-key-generator/): Generate random API keys and secret keys in alphanumeric, hex, Base64 or UUID format
 - [Developers](https://1time.io/developers/): Build 1time links into an app, bot or script
 - [Self-Hosted](https://1time.io/self-hosted/): Run your own zero-knowledge one-time secret server for a team with Docker Compose
 - [About](https://1time.io/about/): Architecture and security model

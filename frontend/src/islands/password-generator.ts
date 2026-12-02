@@ -10,6 +10,11 @@ interface InitialState {
     wordCount: number;
 }
 
+type KeyFormat = 'alphanumeric' | 'hex' | 'base64' | 'base64url' | 'uuid';
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const HEX_ALPHABET = '0123456789abcdef';
+
 let wordlistCache: string[] | null = null;
 let wordlistPromise: Promise<string[]> | null = null;
 function loadWordlist(): Promise<string[]> {
@@ -56,6 +61,40 @@ function generatePassword(length: number, options: CharsetOptions): string {
     }
 
     return shuffleChars(picked.slice(0, length));
+}
+
+const BASE64_UNUSED_TAIL_BITS = [0, 0, 4, 2];
+
+function generateFromBits(length: number, bitsPerChar: number, alphabet: string, unusedTailBits = 0): string {
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    bytes[length - 1]! &= 0xff << unusedTailBits;
+    let out = '';
+    for (const byte of bytes) out += alphabet[byte & ((1 << bitsPerChar) - 1)];
+    return out;
+}
+
+function generateUuid(): string {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6]! & 0x0f) | 0x40;
+    b[8] = (b[8]! & 0x3f) | 0x80;
+    const hex = Array.from(b, (x) => HEX_ALPHABET[x >> 4]! + HEX_ALPHABET[x & 15]!).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function generateKey(format: KeyFormat, length: number): string {
+    if (format === 'hex') return generateFromBits(length, 4, HEX_ALPHABET);
+    const unusedTailBits = BASE64_UNUSED_TAIL_BITS[length % 4]!;
+    if (format === 'base64') return generateFromBits(length, 6, BASE64_ALPHABET + '+/', unusedTailBits);
+    if (format === 'base64url') return generateFromBits(length, 6, BASE64_ALPHABET + '-_', unusedTailBits);
+    return generateUuid();
+}
+
+function keyEntropy(format: KeyFormat, length: number): number {
+    if (format === 'hex') return length * 4;
+    if (format === 'uuid') return 122;
+    return length * 6 - BASE64_UNUSED_TAIL_BITS[length % 4]!;
 }
 
 function generatePassphrase(words: string[], count: number, sep: string, capitalize: boolean, includeNumber: boolean): string {
@@ -108,6 +147,7 @@ if (root) {
     let length = initial.length;
     const options: CharsetOptions = {...initial.options};
     let wordCount = initial.wordCount;
+    let format: KeyFormat = 'alphanumeric';
     let separator = '-';
     let capitalize = true;
     let includeNumber = true;
@@ -135,6 +175,9 @@ if (root) {
     const capitalizeInput = root.querySelector<HTMLInputElement>('[data-capitalize]')!;
     const includeNumberInput = root.querySelector<HTMLInputElement>('[data-include-number]')!;
     const charsetInputs = Array.from(root.querySelectorAll<HTMLInputElement>('[data-charset]'));
+    const formatSelect = root.querySelector<HTMLSelectElement>('[data-format]');
+    const lengthRow = lengthInput.closest<HTMLElement>('.gen-option-row')!;
+    const charsetBoxes = passwordOptions.querySelector<HTMLElement>('.gen-checkboxes')!;
     const modeTabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode-tab]'));
 
     const setMeter = (password: string) => {
@@ -144,7 +187,7 @@ if (root) {
         }
         meter.toggleAttribute('hidden', false);
         const entropy = mode === 'password'
-            ? estimatePasswordEntropy(length, options)
+            ? (format === 'alphanumeric' ? estimatePasswordEntropy(length, options) : keyEntropy(format, length))
             : estimatePassphraseEntropy(passphraseWordlistSize, wordCount, includeNumber);
         const strength = getStrength(entropy);
         meterFill.style.width = `${strength.percent}%`;
@@ -163,7 +206,7 @@ if (root) {
     const generate = async () => {
         resetCopiedUi();
         if (mode === 'password') {
-            generated = generatePassword(length, options);
+            generated = format === 'alphanumeric' ? generatePassword(length, options) : generateKey(format, length);
         } else {
             const words = await loadWordlist();
             passphraseWordlistSize = words.length;
@@ -210,6 +253,13 @@ if (root) {
     lengthInput.addEventListener('input', () => {
         length = Number(lengthInput.value);
         lengthDisplay.textContent = String(length);
+        void generate();
+    });
+
+    formatSelect?.addEventListener('change', () => {
+        format = formatSelect.value as KeyFormat;
+        charsetBoxes.toggleAttribute('hidden', format !== 'alphanumeric');
+        lengthRow.toggleAttribute('hidden', format === 'uuid');
         void generate();
     });
 
