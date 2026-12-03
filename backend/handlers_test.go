@@ -46,6 +46,7 @@ func restoreHandlerHooks(t *testing.T) {
 	originalIncrementStoredFileCounters := incrementStoredFileCountersFunc
 	originalSecretsExist := secretsExistFunc
 	originalRequestsPending := requestsPendingFunc
+	originalRequestNotes := requestNotesFunc
 	originalIncrementStoredSecretCounters := incrementStoredSecretCountersFunc
 	originalPublishFileUpload := publishFileUploadFunc
 
@@ -62,6 +63,7 @@ func restoreHandlerHooks(t *testing.T) {
 		incrementStoredFileCountersFunc = originalIncrementStoredFileCounters
 		secretsExistFunc = originalSecretsExist
 		requestsPendingFunc = originalRequestsPending
+		requestNotesFunc = originalRequestNotes
 		incrementStoredSecretCountersFunc = originalIncrementStoredSecretCounters
 		publishFileUploadFunc = originalPublishFileUpload
 	})
@@ -2523,5 +2525,122 @@ func TestRequestFarOffExpiryCreatesNoRequestOrMarker(t *testing.T) {
 		`{"id":"`+testRequestID+`","readTokenHash":"`+testHashedKey+`","answerTokenHash":"`+testFileHash+`","duration":3600,"expiry":"`+expiryFor(3600+30*86400)+`"}`)
 	if response["status"] != "clock" || client.Exists(getRequestKey(testRequestID), getRequestSeenKey(testRequestID)).Val() != 0 {
 		t.Fatalf("far-off expiry -> %v, want clock with no request and no marker", response)
+	}
+}
+
+func TestRequestNoteRoundTripAndLifetime(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForRequests(t, client)
+	requestsPendingFunc = func(ids []string) ([]string, error) { return requestsPendingWithClient(client, ids) }
+	requestNotesFunc = func(ids []string) (map[string]string, error) { return requestNotesWithClient(client, ids) }
+	t.Cleanup(func() { requestNotesFunc = requestNotes })
+	secretsExistFunc = func(ids []string) (map[string]bool, error) {
+		result := map[string]bool{}
+		for _, id := range ids {
+			result[id] = client.Exists(getStoreKey(id)).Val() > 0
+		}
+		return result, nil
+	}
+
+	note := strings.Repeat("A", 16) + "." + strings.Repeat("b", 40)
+	answerToken := strings.Repeat("b", hashedKeyHexLen)
+	create := func() map[string]interface{} {
+		_, created := postRequestAPI(t, apiRequestSecret, "/api/request",
+			`{"id":"`+testRequestID+`","readTokenHash":"`+sha256Hex(strings.Repeat("a", hashedKeyHexLen))+`","answerTokenHash":"`+sha256Hex(answerToken)+`","duration":3600,"expiry":"`+expiryFor(3600)+`","note":"`+note+`"}`)
+		return created
+	}
+	if created := create(); created["status"] != "ok" {
+		t.Fatalf("create with note = %v, want ok", created)
+	}
+
+	_, withNotes := postRequestAPI(t, apiSecretStatus, "/api/secretStatus", `{"ids":["`+testRequestID+`"],"notes":true}`)
+	notes, _ := withNotes["notes"].(map[string]interface{})
+	if notes[testRequestID] != note {
+		t.Fatalf("status with notes = %v, want the stored note", withNotes)
+	}
+	_, without := postRequestAPI(t, apiSecretStatus, "/api/secretStatus", `{"ids":["`+testRequestID+`"]}`)
+	if _, present := without["notes"]; present {
+		t.Fatalf("status without notes:true must not carry notes: %v", without)
+	}
+
+	if status, _, err := answerRequestWithClient(client, testRequestID, answerToken, "answer"); err != nil || status != "ok" {
+		t.Fatalf("answer = %q, %v, want ok", status, err)
+	}
+	_, answered := postRequestAPI(t, apiSecretStatus, "/api/secretStatus", `{"ids":["`+testRequestID+`"],"notes":true}`)
+	if _, present := answered["notes"]; present {
+		t.Fatalf("note survived the answer: %v", answered)
+	}
+}
+
+func TestAPISecretStatusSurvivesNotesFailure(t *testing.T) {
+	restoreHandlerHooks(t)
+	requestsPendingFunc = func(ids []string) ([]string, error) { return ids, nil }
+	requestNotesFunc = func([]string) (map[string]string, error) { return nil, errors.New("redis down") }
+	secretsExistFunc = func(ids []string) (map[string]bool, error) { return map[string]bool{ids[0]: false}, nil }
+
+	_, response := postRequestAPI(t, apiSecretStatus, "/api/secretStatus", `{"ids":["`+testRequestID+`"],"notes":true}`)
+	pending, _ := response["pending"].([]interface{})
+	if response["status"] != "ok" || len(pending) != 1 || response["secrets"] == nil {
+		t.Fatalf("status with failing notes = %v, want ok with secrets and pending", response)
+	}
+	if _, present := response["notes"]; present {
+		t.Fatalf("failed notes lookup must not return notes: %v", response)
+	}
+}
+
+func TestRequestNoteIsDeletedOnCancel(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForRequests(t, client)
+	requestNotesFunc = func(ids []string) (map[string]string, error) { return requestNotesWithClient(client, ids) }
+	t.Cleanup(func() { requestNotesFunc = requestNotes })
+
+	readToken := strings.Repeat("a", hashedKeyHexLen)
+	saveTestRequest(t, client, SecretRequest{
+		ReadTokenHash:   sha256Hex(readToken),
+		AnswerTokenHash: sha256Hex(strings.Repeat("b", hashedKeyHexLen)),
+		Duration:        60,
+		Note:            "AAAAAAAAAAAAAAAA.bbbbbbbb",
+	})
+	if _, cancelled := postRequestAPI(t, apiRequestSecret, "/api/request", `{"id":"`+testRequestID+`","cancel":"`+readToken+`"}`); cancelled["status"] != "ok" {
+		t.Fatalf("cancel = %v, want ok", cancelled)
+	}
+	notes, err := requestNotesWithClient(client, []string{testRequestID})
+	if err != nil || len(notes) != 0 {
+		t.Fatalf("notes after cancel = %v, %v, want none", notes, err)
+	}
+}
+
+func TestAPIRequestSecretRejectsInvalidNotes(t *testing.T) {
+	restoreHandlerHooks(t)
+	saveRequestFunc = func(string, SecretRequest) (string, error) {
+		t.Fatal("request with an invalid note reached storage")
+		return "", nil
+	}
+	t.Cleanup(func() { saveRequestFunc = saveRequest })
+
+	valid := strings.Repeat("A", 16) + "." + strings.Repeat("b", maxRequestNoteLen-17)
+	if !isValidRequestNote(valid) {
+		t.Fatal("a note of exactly the cap must be valid")
+	}
+	iv := strings.Repeat("A", 16)
+	tag := strings.Repeat("b", 22)
+	for name, note := range map[string]string{
+		"too long":     valid + "b",
+		"no dot":       strings.Repeat("A", 40),
+		"two dots":     iv + "." + tag + "." + tag,
+		"bad char":     iv + ".bb bb" + tag,
+		"padding":      iv + "." + tag + "=",
+		"leading":      "." + tag,
+		"trailing":     iv + ".",
+		"multibyte":    iv + "." + tag + "é",
+		"short iv":     "AAAA." + tag,
+		"long iv":      iv + "A." + tag,
+		"short cipher": iv + "." + strings.Repeat("b", 21),
+	} {
+		_, response := postRequestAPI(t, apiRequestSecret, "/api/request",
+			`{"id":"`+testRequestID+`","readTokenHash":"`+testHashedKey+`","answerTokenHash":"`+testFileHash+`","duration":3600,"expiry":"`+expiryFor(3600)+`","note":"`+note+`"}`)
+		if response["status"] != "error" || response["newId"] != "0" {
+			t.Fatalf("%s note -> %v, want error", name, response)
+		}
 	}
 }

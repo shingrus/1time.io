@@ -1,5 +1,6 @@
 import {
     ProtocolConstants,
+    decryptSecretMessage,
     encryptSecretMessage,
     getRandomString,
     hashReadToken,
@@ -72,6 +73,18 @@ export async function createRequestKeys(durationSeconds, now = Date.now()) {
 
 export async function encryptRequestAnswer(message, requestKey) {
     return (await encryptSecretMessage(message, requestKey)).encryptedMessage;
+}
+
+async function deriveNoteKey(requestKey) {
+    return toBase64Url(await deriveRequestBits(requestKey, 'note', 32));
+}
+
+export async function encryptRequestNote(note, requestKey) {
+    return (await encryptSecretMessage(note, await deriveNoteKey(requestKey))).encryptedMessage;
+}
+
+export async function decryptRequestNote(ciphertext, requestKey) {
+    return decryptSecretMessage(ciphertext, await deriveNoteKey(requestKey));
 }
 
 export function buildRequestLink(origin, requestKey) {

@@ -13,7 +13,7 @@ const requestMessage = 'Hi, could you send me the login through this secure link
 const faqItems = [
     {question: 'Does the other person need an account?', answer: 'No. They open the link in any browser, type the password and press Encrypt and send. You do not need an account either.'},
     {question: 'Can 1time.io read the answer?', answer: 'No. The answer is encrypted in their browser with AES-256-GCM. The key is only in the request link and in your browser, never on our server, which stores ciphertext and hashes only.'},
-    {question: 'What if someone else gets the request link?', answer: 'Anyone who has the link can answer it once, but nobody can read anything through it. Send the link only to the person you are asking. If the answer you get is not what you expected, create a new request.'},
+    {question: 'What if someone else gets the request link?', answer: 'Anyone who has the link can answer it once and read your message, if you added one, but nobody can read the answer through it. Send the link only to the person you are asking. If the answer you get is not what you expected, create a new request.'},
     {question: 'How long does a request last?', answer: 'You choose from 1 hour to 7 days. After that the link stops working. An answer waits for you until you open it, at most until the request time runs out, and is deleted once you read it.'},
     {question: 'Where do I see the answer?', answer: 'On the request page while it is open, and in My Secrets in the same browser. The page checks every 30 seconds, updates the tab title when the answer arrives, and can show a browser notification.'},
     {question: 'What if I clear my browser or switch devices?', answer: 'The key that opens the answer lives only in the browser where you created the request. Open the answer there. If you clear the site data first, the answer can no longer be opened.'},
@@ -31,7 +31,7 @@ const jsonLd = [
         operatingSystem: 'Any',
         offers: {'@type': 'Offer', price: '0', priceCurrency: 'USD'},
         featureList: 'One-time request links, End-to-end encryption, No account for either side, Auto-expiry, Zero-knowledge architecture',
-        dateModified: '2026-11-30',
+        dateModified: '2026-12-03',
     },
     {
         '@context': 'https://schema.org',
@@ -68,7 +68,7 @@ const jsonLd = [
             <a href="/request-password-securely/" class="share-mode-link share-mode-link-active">Request<span>&nbsp;a secret</span></a>
         </nav>
 
-        <form id="request-form" autocomplete="off" data-message={requestMessage}>
+        <form id="request-form" autocomplete="off">
             <div class="share-card">
                 <p class="share-title">Ask someone to send you a password</p>
                 <div class="article-body">
@@ -115,7 +115,7 @@ const jsonLd = [
             <h2>How to request a password securely</h2>
             <div class="article-body">
             <ol>
-                <li>Create a request link above. Add a note so you remember who it is for.</li>
+                <li>Create a request link above. Add a message so they know what you need.</li>
                 <li>Send the link by email, Slack, Teams or text, with a short message like the one below.</li>
                 <li>They open it, type the password and press Encrypt and send. It is encrypted in their browser.</li>
                 <li>You get the answer on this page or in <a href="/my-secrets/">My Secrets</a>, open it once, and it is deleted.</li>
@@ -175,7 +175,7 @@ const jsonLd = [
                 <a href="/blog/how-to-share-api-keys/">How to share API keys</a>
                 <a href="/blog/is-slack-safe-for-passwords/">Is Slack safe for passwords?</a>
             </nav>
-            <p>Updated <time datetime="2026-11-30">Nov 30, 2026</time></p>
+            <p>Updated <time datetime="2026-12-03">Dec 3, 2026</time></p>
         </section>
     </div>
 

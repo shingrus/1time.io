@@ -1,5 +1,5 @@
-import {copyTextToClipboard, formatRemaining, postJson} from '../lib/util.js';
-import {buildRequestLink, createRequestKeys} from '../lib/requestProtocol.mjs';
+import {formatRemaining, postJson} from '../lib/util.js';
+import {buildRequestLink, createRequestKeys, encryptRequestNote} from '../lib/requestProtocol.mjs';
 import {nameForId} from '../lib/secretName.js';
 import {addRequestEntry, answerLinkFor, canStoreRequests, loadRequestEntries, type RequestEntry} from '../lib/requestStore.js';
 import {watchRequests} from '../lib/requestWatch.js';
@@ -53,11 +53,13 @@ if (formEl && template) {
     const labelInput = formEl.querySelector<HTMLInputElement>('#request-label')!;
     const noteAddBtn = formEl.querySelector<HTMLButtonElement>('[data-passphrase-add]')!;
     const noteField = formEl.querySelector<HTMLElement>('[data-passphrase-field]')!;
+    const noteHelp = formEl.querySelector<HTMLElement>('#request-note-help')!;
     const createBtn = formEl.querySelector<HTMLButtonElement>('[data-create]')!;
     noteAddBtn.addEventListener('click', () => {
         noteAddBtn.toggleAttribute('hidden', true);
         noteAddBtn.setAttribute('aria-expanded', 'true');
         noteField.toggleAttribute('hidden', false);
+        noteHelp.toggleAttribute('hidden', false);
         labelInput.focus();
     });
     const errorEl = formEl.querySelector<HTMLElement>('[data-error]')!;
@@ -68,19 +70,6 @@ if (formEl && template) {
     notifyBtn.className = 'btn btn-secondary btn-sm';
     notifyBtn.textContent = 'Notify me when it arrives';
     notifyBtn.hidden = true;
-    const copyMessageBtn = document.createElement('button');
-    copyMessageBtn.type = 'button';
-    copyMessageBtn.className = 'btn btn-secondary btn-sm';
-    copyMessageBtn.textContent = 'Copy with message';
-    copyMessageBtn.hidden = true;
-    copyMessageBtn.addEventListener('click', async () => {
-        const link = card?.querySelector<HTMLInputElement>('.link-copy-control input')?.value;
-        if (!link || !(await copyTextToClipboard(`${formEl.dataset.message}\n${link}`))) return;
-        copyMessageBtn.textContent = 'Copied';
-        setTimeout(() => {
-            copyMessageBtn.textContent = 'Copy with message';
-        }, 2000);
-    });
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'btn btn-success btn-sm';
@@ -129,7 +118,6 @@ if (formEl && template) {
             uses.hidden = !live;
             (uses.previousElementSibling as HTMLElement).hidden = !live;
             card.querySelector<HTMLElement>('.link-copy-control')!.hidden = !live;
-            copyMessageBtn.hidden = !live;
             card.querySelector<HTMLElement>('.link-warning')!.hidden = !live;
             card.querySelector<HTMLElement>('[data-waiting]')?.toggleAttribute('hidden', status !== 'waiting');
             if (!live) clearInterval(countdown);
@@ -154,10 +142,10 @@ if (formEl && template) {
             card = undefined;
             clearInterval(countdown);
             openBtn.hidden = true;
-            copyMessageBtn.hidden = true;
             rememberOpenRequest(undefined);
             labelInput.value = '';
             noteField.toggleAttribute('hidden', true);
+            noteHelp.toggleAttribute('hidden', true);
             noteAddBtn.toggleAttribute('hidden', false);
             noteAddBtn.setAttribute('aria-expanded', 'false');
             durationSelect.selectedIndex = Array.from(durationSelect.options).findIndex((o) => o.defaultSelected);
@@ -176,7 +164,7 @@ if (formEl && template) {
             clone.querySelector<HTMLElement>('[data-footer-separator]')?.removeAttribute('hidden');
         }
         clone.querySelector('.link-secondary-actions')!.prepend(openBtn);
-        clone.querySelector('.link-secondary-actions')!.append(copyMessageBtn, notifyBtn);
+        clone.querySelector('.link-secondary-actions')!.append(notifyBtn);
         clone.querySelector('[data-footer-meta]')!.append(notifyHint);
         const myLink = clone.querySelector<HTMLAnchorElement>('.link-extension');
         if (myLink) myLink.textContent = 'Track it in My Secrets';
@@ -216,6 +204,7 @@ if (formEl && template) {
         try {
             if (!canStoreRequests()) throw new Error(STORAGE_ERROR);
             const durationSeconds = Number(durationSelect.value);
+            const label = labelInput.value.trim().slice(0, 80);
             let keys;
             for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt++) {
                 const candidate = await createRequestKeys(durationSeconds);
@@ -225,6 +214,7 @@ if (formEl && template) {
                     answerTokenHash: candidate.answerTokenHash,
                     duration: durationSeconds,
                     expiry: candidate.requestKey.slice(-2),
+                    ...(label && {note: await encryptRequestNote(label, candidate.requestKey)}),
                 };
                 let data;
                 try {
@@ -244,7 +234,6 @@ if (formEl && template) {
             if (!keys) throw new Error('Failed to create request');
 
             const now = Date.now();
-            const label = labelInput.value.trim().slice(0, 60);
             const createdEntry: RequestEntry = {
                 id: keys.id,
                 requestKey: keys.requestKey,

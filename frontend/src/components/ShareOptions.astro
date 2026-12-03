@@ -36,8 +36,8 @@ const usageOptions = [1, 2, 3, 5, 10];
                 type="text"
             />
         </div>}{isRequest && <div class="share-passphrase-field" id="request-note-field" data-passphrase-field hidden>
-            <input class="form-input" id="request-label" type="text" maxlength="60" autocomplete="off" aria-label="Note for yourself (optional, only you see it)" placeholder="Private note, e.g. Bob – AWS key" />
-        </div>}
+            <input class="form-input" id="request-label" type="text" maxlength="80" autocomplete="off" aria-label="What do you need? e.g. Wi-Fi password for the Berlin office – Igor" placeholder="What do you need? e.g. Wi-Fi password for the Berlin office – Igor" />
+        </div>}{isRequest && <p class="form-help" id="request-note-help" hidden>Encrypted. Only the person who opens your link can read it.</p>}
         <div class="share-options-line">
             <label class="share-option-field share-option-field-duration">
                 <svg class="share-option-icon" aria-hidden="true" viewBox="0 0 24 24">
@@ -82,7 +82,7 @@ const usageOptions = [1, 2, 3, 5, 10];
                     <path d="M12 20h9"></path>
                     <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
                 </svg>
-                <span>Add a note</span>
+                <span>Add a message</span>
             </button>}
         </div>
         <div class="share-submit">

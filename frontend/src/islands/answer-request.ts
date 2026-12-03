@@ -1,5 +1,5 @@
 import {formatRemaining, postJson} from '../lib/util.js';
-import {deriveRequestAuth, encryptRequestAnswer, isRequestLinkExpired, parseRequestLink} from '../lib/requestProtocol.mjs';
+import {decryptRequestNote, deriveRequestAuth, encryptRequestAnswer, isRequestLinkExpired, parseRequestLink} from '../lib/requestProtocol.mjs';
 
 type State = 'compose' | 'sent' | 'gone' | 'broken-link';
 
@@ -19,6 +19,8 @@ if (form) {
     const sendLabel = form.querySelector<HTMLElement>('[data-send-label]')!;
     const shortcutHint = form.querySelector<HTMLElement>('[data-shortcut-hint]')!;
     const sendError = form.querySelector<HTMLElement>('[data-send-error]')!;
+    const noteIntro = form.querySelector<HTMLElement>('[data-note-intro]')!;
+    const heading = form.querySelector<HTMLElement>('[data-state="compose"] h1')!;
 
     const show = (visible: State) => {
         for (const [state, el] of sections) el.toggleAttribute('hidden', state !== visible);
@@ -43,7 +45,20 @@ if (form) {
         const answered = (async () => {
             try {
                 const {id} = await deriveRequestAuth(requestKey);
-                const data = await postJson('secretStatus', {ids: [id]});
+                const data = await postJson('secretStatus', {ids: [id], notes: true});
+                const sealed = data?.notes?.[id];
+                if (typeof sealed === 'string') {
+                    try {
+                        const text = (await decryptRequestNote(sealed, requestKey)).trim().slice(0, 80);
+                        if (text) {
+                            const quoted = document.createElement('bdi');
+                            quoted.textContent = text;
+                            heading.replaceChildren('“', quoted, '”');
+                            noteIntro.hidden = false;
+                        }
+                    } catch {
+                    }
+                }
                 return data?.status === 'ok' && Array.isArray(data.pending) && !data.pending.includes(id);
             } catch {
                 return false;
