@@ -192,7 +192,7 @@ if (formEl && template) {
         const checkLabel = waiting.querySelector<HTMLElement>('[data-check-label]')!;
         const showCountdown = () => {
             const seconds = watch.secondsToNextCheck();
-            if (!checkBtn.disabled && seconds !== undefined) checkLabel.textContent = `${seconds}s`;
+            if (!checkBtn.disabled && seconds !== undefined) checkLabel.textContent = seconds > 120 ? `${Math.round(seconds / 60)}m` : `${seconds}s`;
         };
         checkBtn.addEventListener('click', async () => {
             checkBtn.disabled = true;
