@@ -58,8 +58,9 @@ minutes. The same applies to whales and to any single-day record.
   origin firewall restricting 80/443 to Cloudflare's 22 ranges. Do **not** enable
   Bot Fight Mode on the Free plan — it has no path exemptions and would break the
   CLI and Zapier app.
-- The Cloudflare `/api/*` allowlist is live (measured 2026-11-22) with the 9 real
-  endpoints `saveSecret get secretStatus saveFile getFile stat ss request answer`.
+- The Cloudflare `/api/*` allowlist is live (measured 2026-11-22; `burn` measured
+  2026-12-03) with the 10 real endpoints
+  `saveSecret get secretStatus saveFile getFile stat ss request answer burn`.
   Unknown paths get a Cloudflare 403 that nginx logs never show, so a new endpoint
   must be added there before deploy.
 - **Browser Integrity Check** (Cloudflare default) answers `Python-urllib` with

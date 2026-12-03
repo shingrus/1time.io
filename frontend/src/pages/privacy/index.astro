@@ -42,7 +42,7 @@ const description = `Privacy policy for ${siteHost}. Zero-knowledge architecture
                     <strong>Automatic deletion:</strong> Encrypted data is permanently deleted after
                     the link is opened once — or after the last view, if you allowed more than one
                     (up to 10) — or after the expiry period you choose (1 hour to 30 days),
-                    whichever comes first.
+                    or when you burn it, whichever comes first.
                 </li>
                 <li>
                     <strong>Secret requests:</strong> When you ask someone to send you a secret, our
@@ -75,11 +75,13 @@ const description = `Privacy policy for ${siteHost}. Zero-knowledge architecture
             <h2>Stored in your browser</h2>
             <p>
                 Some things stay in your browser: your <a href="/my-secrets/">My Secrets</a> list (ids,
-                kind, views and times, never the content or keys) and, for each request, its keys and
+                kind, views, times and, for each secret you create here, a burn token that can only delete it;
+                never the content or keys) and, for each request, its keys and
                 your message. Keys and readable content never reach our server. To check status, your browser
                 sends only the ids. Opening an answer, or removing a request that is still waiting, also
                 sends a one-way token made from its key, so our server can release the answer or close
-                the request. A request disappears when you open the answer or remove it, when the
+                the request. A secret you create stores a hash of its burn token on our server;
+                burning sends the token and deletes the secret. A request disappears when you open the answer or remove it, when the
                 answer is gone or can't be opened, or, once it's been expired for a day, the next time
                 you visit My Secrets. An open request page also remembers which request it's showing.
                 On phones, a secret or file you just opened can stay encrypted on your device for 10

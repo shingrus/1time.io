@@ -99,9 +99,9 @@ async function sendChunkWithRetries(url, formData, onProgress) {
  *
  * One Blob per slice: a whole-file Blob is a second full copy.
  *
- * Takes readTokenHash (SHA-256 of the read token), never the token itself.
+ * Takes readTokenHash (SHA-256 of the read token) and burnTokenHash, never the tokens themselves.
  */
-export async function saveFile(encryptedBytes, readTokenHash, durationSeconds, views, onProgress) {
+export async function saveFile(encryptedBytes, readTokenHash, burnTokenHash, durationSeconds, views, onProgress) {
     const totalBytes = encryptedBytes.byteLength;
     const chunkCount = Math.max(1, Math.ceil(totalBytes / CHUNK_BYTES));
     const uploadId = getRandomString(Constants.storageIdLen);
@@ -109,6 +109,7 @@ export async function saveFile(encryptedBytes, readTokenHash, durationSeconds, v
     const buildForm = (bytes) => {
         const formData = new FormData();
         formData.append('readTokenHash', readTokenHash);
+        formData.append('burnTokenHash', burnTokenHash);
         formData.append('v', String(Constants.saveSchemeVersion));
         formData.append('duration', String(durationSeconds));
         if (views !== 1) {

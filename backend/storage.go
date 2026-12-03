@@ -324,6 +324,8 @@ type FileUpload struct {
 	Version   int    `json:"v"`
 	Duration  int    `json:"duration"`
 	Views     int    `json:"views"`
+
+	BurnTokenHash string `json:"burnTokenHash,omitempty"`
 }
 
 func (u FileUpload) sameSettings(other FileUpload) bool {
@@ -739,6 +741,63 @@ func consumeMessageFromStorageWithClient(client *redis.Client, key string, hashe
 		return StoredMessage{}, 0, 0, "error", err
 	}
 	return
+}
+
+func burnTokenMatches(stored, presented string) bool {
+	if stored == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(presented))
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(hex.EncodeToString(sum[:]))) == 1
+}
+
+func burnRecord(client *redis.Client, storeKey, burnToken string) (status string, err error) {
+	var fileUri string
+
+	err = watchWithRetry(client, storeKey, func(tx *redis.Tx) error {
+		status, fileUri = "error", ""
+
+		value, getErr := tx.Get(storeKey).Result()
+		if getErr == redis.Nil {
+			status = "no message"
+			return nil
+		}
+		if getErr != nil {
+			return getErr
+		}
+
+		var current StoredFile
+		if unmarshalErr := json.Unmarshal([]byte(value), &current); unmarshalErr != nil {
+			return unmarshalErr
+		}
+		if !burnTokenMatches(current.BurnTokenHash, burnToken) {
+			status = "wrong key"
+			return nil
+		}
+
+		if _, txErr := tx.TxPipelined(func(pipe redis.Pipeliner) error {
+			pipe.Del(storeKey)
+			return nil
+		}); txErr != nil {
+			return txErr
+		}
+		fileUri, status = current.FileUri, "ok"
+		return nil
+	})
+	if errors.Is(err, errConsumeMessageContention) {
+		return "retry", err
+	}
+	if err != nil {
+		return "error", err
+	}
+
+	// After the record, so a download that already holds the blob open finishes.
+	if status == "ok" && fileUri != "" {
+		if removeErr := os.Remove(fileUri); removeErr != nil && !os.IsNotExist(removeErr) {
+			log.Printf("burn remove error: %v", removeErr)
+		}
+	}
+	return status, nil
 }
 
 const maxRequestDuration = 7 * 86400
