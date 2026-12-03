@@ -90,7 +90,6 @@ if (formEl && template) {
         if (pendingOpen) openAnswer(pendingOpen);
     });
     const notifyHint = document.createElement('span');
-    notifyHint.textContent = 'Notifications are blocked for this site in your browser settings.';
     notifyHint.hidden = true;
     let card: HTMLElement | undefined;
     let currentId: string | undefined;

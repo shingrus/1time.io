@@ -51,11 +51,13 @@ export function watchRequests(options: RequestsWatchOptions) {
     const {only, notifyBtn, notifyHint} = options;
     let notifySupported = notificationsSupported();
     const matches = (e: RequestEntry) => !only || e.id === only();
+    notifyHint.setAttribute('role', 'status');
 
     const originalTitle = document.title;
     let entries = loadRequestEntries().filter(matches);
     const statuses = new Map<string, RequestStatus>();
     let answerArrived = false;
+    let askedWithoutPrompt = false;
     let timer: number | undefined;
     let nextCheckAt = 0;
     let sessionStart = Date.now();
@@ -74,9 +76,23 @@ export function watchRequests(options: RequestsWatchOptions) {
         removeRequestEntry(id);
     };
 
+    const showNotifyState = () => {
+        const permission = entries.length > 0 && notifySupported ? Notification.permission : undefined;
+        const stillWaiting = entries.some((e) => {
+            const status = statuses.get(e.id);
+            return !status || status === 'checking' || status === 'waiting';
+        });
+        const hint = permission === 'denied' ? 'Notifications are blocked for this site in your browser settings.'
+            : permission === 'granted' && stillWaiting ? 'You\'ll get a notification when it\'s answered, while this page stays open.'
+            : permission === 'default' && askedWithoutPrompt ? 'Notifications are not allowed yet. Allow them for this site in the address bar.'
+            : '';
+        notifyBtn.toggleAttribute('hidden', permission !== 'default');
+        if (notifyHint.textContent !== hint) notifyHint.textContent = hint;
+        notifyHint.toggleAttribute('hidden', !hint);
+    };
+
     const render = () => {
-        notifyBtn.toggleAttribute('hidden', entries.length === 0 || !notifySupported || Notification.permission !== 'default');
-        notifyHint.toggleAttribute('hidden', entries.length === 0 || !notifySupported || Notification.permission !== 'denied');
+        showNotifyState();
         if (entries.length === 0) stopTimer();
         options.render({
             entries,
@@ -187,6 +203,7 @@ export function watchRequests(options: RequestsWatchOptions) {
     notifyBtn.addEventListener('click', async () => {
         if (!notifySupported) return;
         await Notification.requestPermission();
+        askedWithoutPrompt = Notification.permission === 'default';
         render();
     });
 
@@ -196,6 +213,8 @@ export function watchRequests(options: RequestsWatchOptions) {
         if (timer) startTimer();
         void refresh();
     });
+
+    window.addEventListener('focus', showNotifyState);
 
     window.addEventListener('pagehide', () => {
         for (const notification of openNotifications) notification.close();
@@ -224,6 +243,7 @@ export function watchRequests(options: RequestsWatchOptions) {
             entries = loadRequestEntries().filter(matches);
             statuses.clear();
             answerArrived = false;
+            askedWithoutPrompt = false;
             sessionStart = Date.now();
             stopTimer();
             document.title = originalTitle;
