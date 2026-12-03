@@ -285,6 +285,34 @@ func requestsPendingWithClient(client *redis.Client, ids []string) ([]string, er
 	return pending, nil
 }
 
+// requestNotes returns the stored notes of the given request ids; ids without a note are left out.
+func requestNotes(ids []string) (map[string]string, error) {
+	return requestNotesWithClient(getRedisClient(), ids)
+}
+
+func requestNotesWithClient(client *redis.Client, ids []string) (map[string]string, error) {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = getRequestKey(id)
+	}
+	values, err := client.MGet(keys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	notes := map[string]string{}
+	for i, value := range values {
+		raw, ok := value.(string)
+		if !ok {
+			continue
+		}
+		var request SecretRequest
+		if json.Unmarshal([]byte(raw), &request) == nil && request.Note != "" {
+			notes[ids[i]] = request.Note
+		}
+	}
+	return notes, nil
+}
+
 // Also the partial blob's mtime deadline, so the janitor removes abandoned uploads.
 const fileUploadTTL = time.Hour
 const fileUploadFinishLockTTL = 30 * time.Second
@@ -721,6 +749,7 @@ type SecretRequest struct {
 	ReadTokenHash   string `json:"readTokenHash"`
 	AnswerTokenHash string `json:"answerTokenHash"`
 	Duration        int    `json:"duration"`
+	Note            string `json:"note,omitempty"`
 }
 
 const expiryDays = 3968

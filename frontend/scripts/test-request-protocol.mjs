@@ -4,8 +4,10 @@ import {ProtocolConstants, decryptSecretMessage, getRandomString, hashReadToken,
 import {
     buildRequestLink,
     createRequestKeys,
+    decryptRequestNote,
     deriveRequestAuth,
     encryptRequestAnswer,
+    encryptRequestNote,
     isRequestLinkExpired,
     parseRequestLink,
 } from '../src/lib/requestProtocol.mjs';
@@ -127,4 +129,24 @@ test('a request status follows the server, not the local clock', async () => {
     assert.equal(decideRequestStatus(entry, false, new Set(), now + 8 * DAY), 'forget');
     assert.equal(decideRequestStatus(entry, true, new Set(), now), 'answered');
     assert.equal(decideRequestStatus({...entry, answered: true}, false, new Set(), now), 'done');
+});
+
+test('request note round-trips and is separate from the answer key', async () => {
+    const keys = await createRequestKeys(3600);
+    const note = 'Wi-Fi password for the Berlin office – Igor 🔑';
+    const sealed = await encryptRequestNote(note, keys.requestKey);
+
+    assert.match(sealed, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    assert.equal(await decryptRequestNote(sealed, keys.requestKey), note);
+    await assert.rejects(decryptRequestNote(sealed, (await createRequestKeys(3600)).requestKey));
+    await assert.rejects(decryptSecretMessage(sealed, keys.requestKey));
+    await assert.rejects(decryptRequestNote(await encryptRequestAnswer(note, keys.requestKey), keys.requestKey));
+});
+
+test('a maximum-size note stays within the server cap', async () => {
+    const keys = await createRequestKeys(3600);
+    const sealed = await encryptRequestNote('—'.repeat(80), keys.requestKey);
+
+    assert.equal(sealed.length, 359);
+    assert.ok(sealed.length <= 400);
 });

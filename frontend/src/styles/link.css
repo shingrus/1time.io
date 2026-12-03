@@ -43,6 +43,7 @@
 .link-footer-meta strong {
   color: var(--text-secondary);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .link-copy-control {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-redis/redis"
@@ -119,6 +120,15 @@ const maxSaveSecretBodyBytes = 25 * 1024 * 1024
 // maxLookupBodyBytes caps the small JSON bodies of the lookup endpoints
 const maxLookupBodyBytes = 1024
 
+// maxRequestNoteLen: the real maximum is 80 three-byte characters (240 bytes + 16-byte tag = 342 chars, plus IV and '.' = 359); capped at 400.
+const maxRequestNoteLen = 400
+
+// A 12-byte IV is 16 base64url characters; the shortest ciphertext is the 16-byte GCM tag, 22 characters.
+const (
+	noteIVLen            = 16
+	noteMinCiphertextLen = 22
+)
+
 var fileStorageDir = os.Getenv("FILE_STORAGE_DIR")
 
 var (
@@ -134,6 +144,7 @@ var (
 	incrementStoredFileCountersFunc = incrementStoredFileCounters
 	secretsExistFunc                = secretsExist
 	requestsPendingFunc             = requestsPending
+	requestNotesFunc                = requestNotes
 	fileUploadRedisFunc             = getRedisClient
 	publishFileUploadFunc           = publishFileUpload
 )
@@ -228,6 +239,7 @@ func apiRequestSecret(r *http.Request) (responseCode int, response []byte) {
 		Duration        int    `json:"duration"`
 		Expiry          string `json:"expiry"`
 		Cancel          string `json:"cancel"`
+		Note            string `json:"note"`
 	}
 	dec := json.NewDecoder(r.Body)
 
@@ -249,7 +261,7 @@ func apiRequestSecret(r *http.Request) (responseCode int, response []byte) {
 				return
 			}
 			clientDay, expiryOK := parseExpiryDay(payload.Expiry)
-			if isValidRequestID(payload.Id) && isValidHashedKey(payload.ReadTokenHash) && isValidHashedKey(payload.AnswerTokenHash) && expiryOK {
+			if isValidRequestID(payload.Id) && isValidHashedKey(payload.ReadTokenHash) && isValidHashedKey(payload.AnswerTokenHash) && expiryOK && isValidRequestNote(payload.Note) {
 				if payload.Duration <= 0 || payload.Duration > maxRequestDuration {
 					payload.Duration = defaultDuration
 				}
@@ -263,6 +275,7 @@ func apiRequestSecret(r *http.Request) (responseCode int, response []byte) {
 					ReadTokenHash:   payload.ReadTokenHash,
 					AnswerTokenHash: payload.AnswerTokenHash,
 					Duration:        payload.Duration,
+					Note:            payload.Note,
 				})
 				if err == nil {
 					jResponse.Status = status
@@ -419,9 +432,10 @@ func apiSecretStatus(r *http.Request) (responseCode int, response []byte) {
 	responseCode = 200
 
 	jResponse := struct {
-		Status  string          `json:"status"`
-		Secrets map[string]bool `json:"secrets"`
-		Pending any             `json:"pending,omitempty"`
+		Status  string            `json:"status"`
+		Secrets map[string]bool   `json:"secrets"`
+		Pending any               `json:"pending,omitempty"`
+		Notes   map[string]string `json:"notes,omitempty"`
 	}{
 		Status:  "error",
 		Secrets: map[string]bool{},
@@ -430,7 +444,8 @@ func apiSecretStatus(r *http.Request) (responseCode int, response []byte) {
 	r.Body = http.MaxBytesReader(nil, r.Body, maxStatusBodyBytes)
 
 	var payload struct {
-		Ids []string `json:"ids"`
+		Ids   []string `json:"ids"`
+		Notes bool     `json:"notes"`
 	}
 	dec := json.NewDecoder(r.Body)
 
@@ -455,6 +470,14 @@ func apiSecretStatus(r *http.Request) (responseCode int, response []byte) {
 				queriedRequests = true
 				pending, err = requestsPendingFunc(requestIDs)
 			}
+			var notes map[string]string
+			if err == nil && payload.Notes && len(pending) > 0 {
+				var notesErr error
+				if notes, notesErr = requestNotesFunc(pending); notesErr != nil {
+					log.Println(notesErr)
+					notes = nil
+				}
+			}
 			var statuses map[string]bool
 			if err == nil {
 				statuses, err = secretsExistFunc(ids)
@@ -466,6 +489,7 @@ func apiSecretStatus(r *http.Request) (responseCode int, response []byte) {
 					// Present (even empty) whenever request ids were asked about, so clients can tell it from an old backend.
 					jResponse.Pending = append([]string{}, pending...)
 				}
+				jResponse.Notes = notes
 			} else {
 				log.Println(err)
 			}
@@ -476,6 +500,17 @@ func apiSecretStatus(r *http.Request) (responseCode int, response []byte) {
 
 	response, _ = json.Marshal(jResponse)
 	return
+}
+
+func isValidRequestNote(note string) bool {
+	if note == "" {
+		return true
+	}
+	iv, ciphertext, found := strings.Cut(note, ".")
+	if !found || len(note) > maxRequestNoteLen || !isBase64URLOfLen(iv, noteIVLen) || len(ciphertext) < noteMinCiphertextLen {
+		return false
+	}
+	return isBase64URLOfLen(ciphertext, len(ciphertext))
 }
 
 func filterRequestIDs(ids []string) []string {

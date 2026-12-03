@@ -18,7 +18,7 @@ const description = `Privacy policy for ${siteHost}. Zero-knowledge architecture
 
     <div class="about-page">
         <h1>Privacy Policy</h1>
-        <p class="subtitle">Last updated: November 30, 2026</p>
+        <p class="subtitle">Last updated: December 3, 2026</p>
 
         <div class="about-section">
             <h2>The short version</h2>
@@ -47,7 +47,8 @@ const description = `Privacy policy for ${siteHost}. Zero-knowledge architecture
                 <li>
                     <strong>Secret requests:</strong> When you ask someone to send you a secret, our
                     server stores the request's random id and two one-way hashes: one lets the person
-                    with the link answer once, the other lets only your browser open the answer. The
+                    with the link answer once, the other lets only your browser open the answer. If you add a
+                    message for them, it is stored too, encrypted in your browser with a key from the link. The
                     answer is encrypted in their browser and stored as ciphertext, like any secret. The
                     request and its answer are deleted when you open the answer, when you remove a waiting
                     request in My Secrets, or when the request's time runs out (at most 7 days). Its random id stays for 30 days past the time limit, so the link can't be reused. The keys stay in the link
@@ -75,7 +76,7 @@ const description = `Privacy policy for ${siteHost}. Zero-knowledge architecture
             <p>
                 Some things stay in your browser: your <a href="/my-secrets/">My Secrets</a> list (ids,
                 kind, views and times, never the content or keys) and, for each request, its keys and
-                your note. Keys, notes and content never reach our server. To check status, your browser
+                your message. Keys and readable content never reach our server. To check status, your browser
                 sends only the ids. Opening an answer, or removing a request that is still waiting, also
                 sends a one-way token made from its key, so our server can release the answer or close
                 the request. A request disappears when you open the answer or remove it, when the
