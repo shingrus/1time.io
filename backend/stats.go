@@ -57,6 +57,11 @@ var (
 		dayKeyPrefix: "stats:request:day:",
 		fields:       []string{"created", "answered", "opened"},
 	}
+
+	burnCounter = &hashCounter{
+		dayKeyPrefix: "stats:burn:day:",
+		fields:       []string{"message", "file"},
+	}
 )
 
 func (c *hashCounter) accepts(field string) bool {

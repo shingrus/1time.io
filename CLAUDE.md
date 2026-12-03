@@ -61,7 +61,8 @@ minutes. The same applies to whales and to any single-day record.
 - The Cloudflare `/api/*` allowlist is live (measured 2026-11-22) with the 9 real
   endpoints `saveSecret get secretStatus saveFile getFile stat ss request answer`.
   Unknown paths get a Cloudflare 403 that nginx logs never show, so a new endpoint
-  must be added there before deploy.
+  must be added there before deploy. **`burn` (`POST /api/burn`, added December 2026) is not in
+  that measured list: confirm it is on the allowlist, or every burn gets a Cloudflare 403.**
 - **Browser Integrity Check** (Cloudflare default) answers `Python-urllib` with
   403 / error 1010 at the edge, including `/api/*` — invisible in nginx logs, and
   it breaks Python stdlib clients built from `/developers`. A WAF custom rule

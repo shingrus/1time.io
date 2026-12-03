@@ -1,4 +1,4 @@
-import {fetchSecretStatuses, loadSecrets, removeSecret} from '../lib/mySecrets.js';
+import {burnSecret, fetchSecretStatuses, finishSecret, loadSecrets, removeSecret} from '../lib/mySecrets.js';
 import {nameForId} from '../lib/secretName.js';
 import {mountRequests} from './my-requests.ts';
 import {REQUEST_KEY_PREFIX, loadRequestEntries} from '../lib/requestStore.js';
@@ -10,9 +10,11 @@ interface Entry {
     views?: number;
     createdAt: number;
     expiresAt: number;
+    burnToken?: string;
+    burned?: boolean;
 }
 
-type Status = 'checking' | 'unread' | 'available' | 'consumed' | 'used' | 'unknown';
+type Status = 'checking' | 'unread' | 'available' | 'consumed' | 'used' | 'burned' | 'unknown';
 
 const STATUS_META: Record<Status, {label: string; cls: string}> = {
     checking: {label: 'Checking…', cls: 'is-muted'},
@@ -20,6 +22,7 @@ const STATUS_META: Record<Status, {label: string; cls: string}> = {
     available: {label: 'Available', cls: 'is-unread'},
     consumed: {label: 'Consumed', cls: 'is-consumed'},
     used: {label: 'All views used', cls: 'is-consumed'},
+    burned: {label: 'Burned', cls: 'is-consumed'},
     unknown: {label: 'Unknown', cls: 'is-muted'},
 };
 
@@ -87,15 +90,29 @@ async function updateStatuses(
     polled: Entry[],
     statusEls: Map<string, HTMLElement>,
     finalIds: Set<string>,
+    burnBtns: Map<string, HTMLButtonElement>,
 ): Promise<void> {
     const secrets = await fetchSecretStatuses(polled.map((e) => e.id));
+    let stored: Entry[] | undefined;
     for (const e of polled) {
         const el = statusEls.get(e.id);
-        if (!el) continue;
+        if (!el || finalIds.has(e.id)) continue;
         const exists = secrets ? secrets[e.id] : undefined;
-        const status = classify(exists, typeof e.views === 'number' ? e.views : 1);
+        let status = classify(exists, typeof e.views === 'number' ? e.views : 1);
+        const final = status === 'consumed' || status === 'used';
+        if (final) {
+            stored ??= loadSecrets() as Entry[];
+            if (stored.some((x) => x.id === e.id && x.burned)) status = 'burned';
+        }
         applyStatus(el, status);
-        if (status === 'consumed' || status === 'used') finalIds.add(e.id);
+        if (final) {
+            finalIds.add(e.id);
+            burnBtns.get(e.id)?.remove();
+            if (e.burnToken) {
+                finishSecret(e.id);
+                delete e.burnToken;
+            }
+        }
     }
 }
 
@@ -152,6 +169,7 @@ if (listEl && emptyEl) {
         secretsGone();
     } else {
         const statusEls = new Map<string, HTMLElement>();
+        const burnBtns = new Map<string, HTMLButtonElement>();
 
         const refreshBtn = document.querySelector<HTMLButtonElement>('[data-my-secrets-refresh]');
         const refreshLabel = document.querySelector<HTMLElement>('[data-my-secrets-refresh-label]');
@@ -180,7 +198,7 @@ if (listEl && emptyEl) {
             if (refreshBtn) refreshBtn.disabled = true;
             setLabel('Checking…');
             try {
-                await updateStatuses(pollable(), statusEls, finalIds);
+                await updateStatuses(pollable(), statusEls, finalIds, burnBtns);
             } finally {
                 inFlight = false;
                 if (refreshBtn) refreshBtn.disabled = false;
@@ -228,10 +246,97 @@ if (listEl && emptyEl) {
             secretsGone();
         };
 
+        const dropRow = (e: Entry, li: HTMLLIElement) => {
+            removeSecret(e.id);
+            statusEls.delete(e.id);
+            burnBtns.delete(e.id);
+            // Drop it from the polled set as well: statusEls alone only stops the
+            // row being painted, it does not stop the id being sent.
+            const at = entries.indexOf(e);
+            if (at !== -1) entries.splice(at, 1);
+            li.remove();
+            if (!entries.length) teardown();
+        };
+
         const frag = document.createDocumentFragment();
         for (const e of entries) {
             const {li, statusEl} = renderRow(e);
             statusEls.set(e.id, statusEl);
+
+            if (e.burned) {
+                applyStatus(statusEl, 'burned');
+                finalIds.add(e.id);
+            } else if (e.burnToken) {
+                const burnBtn = document.createElement('button');
+                burnBtn.type = 'button';
+                burnBtn.className = 'btn btn-secondary btn-sm';
+                burnBtn.textContent = 'Burn now';
+                const label = nameForId(e.id) || 'this secret';
+                burnBtn.setAttribute('aria-label', `Burn now: ${label}`);
+                const refocus = () => {
+                    const active = document.activeElement;
+                    if (active === burnBtn || active === document.body) li.querySelector<HTMLElement>('.my-secrets-remove')?.focus();
+                };
+                const settle = (status: Status) => {
+                    finalIds.add(e.id);
+                    applyStatus(statusEl, status);
+                    burnBtn.remove();
+                    refocus();
+                };
+                burnBtn.addEventListener('click', async () => {
+                    const stored = (loadSecrets() as Entry[]).find((x) => x.id === e.id);
+                    if (!stored) {
+                        dropRow(e, li);
+                        return;
+                    }
+                    if (stored.burned) {
+                        e.burned = true;
+                        settle('burned');
+                        return;
+                    }
+                    if (!stored.burnToken) {
+                        delete e.burnToken;
+                        burnBtn.remove();
+                        refocus();
+                        return;
+                    }
+                    if (!window.confirm('Burn this secret now? The link will stop working for everyone, and this cannot be undone.')) return;
+                    burnBtn.disabled = true;
+                    statusEl.setAttribute('role', 'status');
+                    const result = await burnSecret({id: e.id, kind: e.kind, burnToken: e.burnToken!});
+                    if (result === 'ok') {
+                        e.burned = true;
+                        finishSecret(e.id, true);
+                        settle('burned');
+                        return;
+                    }
+                    if (result === 'no message') {
+                        const burnedElsewhere = (loadSecrets() as Entry[]).some((x) => x.id === e.id && x.burned);
+                        finishSecret(e.id);
+                        if (burnedElsewhere) e.burned = true;
+                        settle(burnedElsewhere ? 'burned' : classify(false, typeof e.views === 'number' ? e.views : 1));
+                        return;
+                    }
+                    if (result === 'wrong key' || result === 'unsupported') {
+                        finishSecret(e.id);
+                        delete e.burnToken;
+                        burnBtn.textContent = "Can't burn";
+                        burnBtn.setAttribute('aria-label', `Can't burn: ${label}`);
+                        refocus();
+                        return;
+                    }
+                    burnBtn.textContent = 'Could not burn';
+                    burnBtn.setAttribute('aria-label', `Could not burn: ${label}`);
+                    setTimeout(() => {
+                        burnBtn.textContent = 'Burn now';
+                        burnBtn.setAttribute('aria-label', `Burn now: ${label}`);
+                        burnBtn.disabled = false;
+                        if (document.activeElement === document.body) burnBtn.focus();
+                    }, 2000);
+                });
+                burnBtns.set(e.id, burnBtn);
+                li.appendChild(burnBtn);
+            }
 
             const removeBtn = document.createElement('button');
             removeBtn.type = 'button';
@@ -239,16 +344,7 @@ if (listEl && emptyEl) {
             removeBtn.setAttribute('aria-label', `Forget ${nameForId(e.id) || 'this secret'}`);
             removeBtn.title = 'Forget';
             removeBtn.textContent = '×';
-            removeBtn.addEventListener('click', () => {
-                removeSecret(e.id);
-                statusEls.delete(e.id);
-                // Drop it from the polled set as well: statusEls alone only stops the
-                // row being painted, it does not stop the id being sent.
-                const at = entries.indexOf(e);
-                if (at !== -1) entries.splice(at, 1);
-                li.remove();
-                if (!entries.length) teardown();
-            });
+            removeBtn.addEventListener('click', () => dropRow(e, li));
             li.appendChild(removeBtn);
 
             frag.appendChild(li);

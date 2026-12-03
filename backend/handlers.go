@@ -31,6 +31,8 @@ type StoredMessage struct {
 	// the v3 rollout) means HashedKey is the read token itself; secretSchemeV3
 	// means it is SHA-256 of that token. See tokenMatchesStored.
 	Version int `json:"v,omitempty"`
+	// BurnTokenHash is SHA-256 of the sender's burn token; empty means the secret cannot be burned.
+	BurnTokenHash string `json:"burnTokenHash,omitempty"`
 }
 
 // maxViews caps the per-secret view count accepted by the API. It also bounds
@@ -46,7 +48,8 @@ type StoredFile struct {
 	// the legacy single-download behaviour.
 	Views int `json:"views,omitempty"`
 	// Version selects how HashedKey is compared; see StoredMessage.Version.
-	Version int `json:"v,omitempty"`
+	Version       int    `json:"v,omitempty"`
+	BurnTokenHash string `json:"burnTokenHash,omitempty"`
 }
 
 // apiVersion identifies the HTTP API surface exposed under /api/.
@@ -56,6 +59,10 @@ const apiVersion = 1
 // /api/ss.
 func supportedSaveSchemes() []int {
 	return []int{0, secretSchemeV3}
+}
+
+func isValidOptionalHash(hash string) bool {
+	return hash == "" || isValidHashedKey(hash)
 }
 
 // resolveSaveScheme decides what a save request wants stored and under which
@@ -132,10 +139,13 @@ const (
 var fileStorageDir = os.Getenv("FILE_STORAGE_DIR")
 
 var (
-	saveToStorageFunc             = saveToStorage
-	saveRequestFunc               = saveRequest
-	answerRequestFunc             = answerRequest
-	cancelRequestFunc             = cancelRequest
+	saveToStorageFunc = saveToStorage
+	saveRequestFunc   = saveRequest
+	answerRequestFunc = answerRequest
+	cancelRequestFunc = cancelRequest
+	burnFunc          = func(storeKey, burnToken string) (string, error) {
+		return burnRecord(getRedisClient(), storeKey, burnToken)
+	}
 	consumeMessageFromStorageFunc = consumeMessageFromStorage
 	reserveFileDownloadFunc       = reserveFileDownload
 	setFileRecordFunc             = func(storeKey string, value interface{}, ttl time.Duration) (bool, error) {
@@ -168,6 +178,7 @@ func apiSaveSecret(r *http.Request) (responseCode int, response []byte) {
 		SecretMessage string `json:"secretMessage"`
 		HashedKey     string `json:"hashedKey"`
 		ReadTokenHash string `json:"readTokenHash"`
+		BurnTokenHash string `json:"burnTokenHash"`
 		Version       int    `json:"v"`
 		Duration      int    `json:"duration"`
 		Views         int    `json:"views"`
@@ -178,13 +189,14 @@ func apiSaveSecret(r *http.Request) (responseCode int, response []byte) {
 		err := dec.Decode(&payload)
 		if err == nil {
 			readTokenHash, scheme, schemeOK := resolveSaveScheme(payload.HashedKey, payload.ReadTokenHash, payload.Version)
-			if len(payload.SecretMessage) > 0 && schemeOK {
+			if len(payload.SecretMessage) > 0 && schemeOK && isValidOptionalHash(payload.BurnTokenHash) {
 
 				newMessage := StoredMessage{
-					Encrypted: true,
-					Message:   payload.SecretMessage,
-					HashedKey: readTokenHash,
-					Version:   scheme,
+					Encrypted:     true,
+					Message:       payload.SecretMessage,
+					HashedKey:     readTokenHash,
+					Version:       scheme,
+					BurnTokenHash: payload.BurnTokenHash,
 				}
 
 				views := min(max(payload.Views, 1), maxViews)
@@ -340,6 +352,55 @@ func apiAnswerRequest(r *http.Request) (responseCode int, response []byte) {
 				}
 			}
 		} else {
+			log.Println(err)
+		}
+	}
+
+	response, _ = json.Marshal(jResponse)
+	return
+}
+
+func apiBurn(r *http.Request) (responseCode int, response []byte) {
+	responseCode = 200
+
+	jResponse := struct {
+		Status string `json:"status"`
+	}{Status: "error"}
+
+	r.Body = http.MaxBytesReader(nil, r.Body, maxLookupBodyBytes)
+
+	var payload struct {
+		Id        string `json:"id"`
+		BurnToken string `json:"burnToken"`
+		Kind      string `json:"kind"`
+	}
+	dec := json.NewDecoder(r.Body)
+
+	if dec.More() {
+		if err := dec.Decode(&payload); err == nil && (payload.Kind == "message" || payload.Kind == "file") {
+			if !isValidStorageID(payload.Id) {
+				jResponse.Status = "no message"
+			} else if !isValidHashedKey(payload.BurnToken) {
+				jResponse.Status = "wrong key"
+			} else {
+				storeKey := getStoreKey(payload.Id)
+				if payload.Kind == "file" {
+					storeKey = getFileStoreKey(payload.Id)
+				}
+				status, burnErr := burnFunc(storeKey, payload.BurnToken)
+				if burnErr == nil {
+					jResponse.Status = status
+					if status == "ok" {
+						appStats.Record(burnCounter, payload.Kind)
+					}
+				} else if errors.Is(burnErr, errConsumeMessageContention) {
+					responseCode = http.StatusServiceUnavailable
+					jResponse.Status = "retry"
+				} else {
+					log.Println(burnErr)
+				}
+			}
+		} else if err != nil {
 			log.Println(err)
 		}
 	}
@@ -596,7 +657,8 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 	defer file.Close()
 
 	readTokenHash, scheme, schemeOK := resolveSaveScheme(hashedKey, submittedHash, schemeVersion)
-	if !schemeOK {
+	burnTokenHash := r.FormValue("burnTokenHash")
+	if !schemeOK || !isValidOptionalHash(burnTokenHash) {
 		response, _ = json.Marshal(jResponse)
 		return
 	}
@@ -666,10 +728,11 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 		}
 
 		record := StoredFile{
-			Encrypted: true,
-			FileUri:   filePath,
-			HashedKey: readTokenHash,
-			Version:   scheme,
+			Encrypted:     true,
+			FileUri:       filePath,
+			HashedKey:     readTokenHash,
+			Version:       scheme,
+			BurnTokenHash: burnTokenHash,
 		}
 		if views != 1 {
 			record.Views = views
@@ -741,11 +804,12 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 	readTokenHash, scheme, schemeOK := resolveSaveScheme("", r.FormValue("readTokenHash"), version)
 	isLast := index == chunks-1
 	duration, views, lifetimeOK := parseChunkLifetime(r.FormValue("duration"), r.FormValue("views"))
-	if !schemeOK || !lifetimeOK || chunkHeader.Size <= 0 || chunkHeader.Size > fileChunkBytes ||
+	burnTokenHash := r.FormValue("burnTokenHash")
+	if !schemeOK || !lifetimeOK || !isValidOptionalHash(burnTokenHash) || chunkHeader.Size <= 0 || chunkHeader.Size > fileChunkBytes ||
 		(!isLast && chunkHeader.Size != fileChunkBytes) {
 		return
 	}
-	want := FileUpload{Chunks: chunks, HashedKey: readTokenHash, Version: scheme, Duration: duration, Views: views}
+	want := FileUpload{Chunks: chunks, HashedKey: readTokenHash, BurnTokenHash: burnTokenHash, Version: scheme, Duration: duration, Views: views}
 
 	hash := sha256.New()
 	_, err = io.Copy(hash, chunk)
@@ -952,10 +1016,11 @@ func finishFileUpload(client *redis.Client, uploadID string, upload FileUpload, 
 	}
 
 	record := StoredFile{
-		Encrypted: true,
-		FileUri:   filePath,
-		HashedKey: upload.HashedKey,
-		Version:   upload.Version,
+		Encrypted:     true,
+		FileUri:       filePath,
+		HashedKey:     upload.HashedKey,
+		Version:       upload.Version,
+		BurnTokenHash: upload.BurnTokenHash,
 	}
 	if upload.Views != 1 {
 		record.Views = upload.Views
@@ -1133,6 +1198,8 @@ func apiHandler(w http.ResponseWriter, r *http.Request) {
 		responseCode, response = apiSecretStatus(r)
 	case "request":
 		responseCode, response = apiRequestSecret(r)
+	case "burn":
+		responseCode, response = apiBurn(r)
 	case "answer":
 		responseCode, response = apiAnswerRequest(r)
 	case "saveFile":

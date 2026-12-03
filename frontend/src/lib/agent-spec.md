@@ -87,6 +87,7 @@ Most outcomes, including failures, return HTTP `200`: always check the `status` 
     {
       "secretMessage": "<base64url iv>.<base64url ciphertext+tag>",
       "readTokenHash": "<64 lowercase hex>",
+      "burnTokenHash": "<64 lowercase hex, optional>",
       "v": 3,
       "duration": 86400,
       "views": 1
@@ -94,6 +95,7 @@ Most outcomes, including failures, return HTTP `200`: always check the `status` 
 
 - `duration`: seconds, `1` to `2592000` (30 days). Missing or out of range silently becomes `86400`.
 - `views`: `1` to `10`, optional, default `1`. Out of range is silently clamped.
+- `burnTokenHash`: optional, makes the secret burnable (see `/api/burn`). Generate 32 random bytes as 64 lowercase hex (the `burnToken`), keep it, and send its SHA-256 over the hex string, as for `readTokenHash`. Never derive it from the link. A malformed value gets `error`; absent means the secret cannot be burned.
 
 Response: `{"status":"ok","newId":"<22 chars>"}`, or `{"status":"error","newId":"0"}` for a malformed body, wrong scheme fields, an empty message, or a server error. No reason is given.
 
@@ -105,6 +107,7 @@ Validate `duration` and `views` yourself and reject bad values. The server corre
 
 - `file`: encrypted bytes (any filename, e.g. `encrypted.bin`)
 - `readTokenHash`: 64 lowercase hex
+- `burnTokenHash`: optional, as for `saveSecret`
 - `v`: `3`
 - `duration`: seconds, same rule as above
 - `views`: `1` to `10`, optional
@@ -117,7 +120,7 @@ Chunked upload, recommended for anything over a few MiB: a dropped connection th
 
 - `u`: an upload id you generate, 22 characters from the key alphabet (secure RNG). One per file.
 - `i`: `0` to `n − 1`. `n`: `1` to `63`. Every slice but the last must be exactly 4 MiB (4194304 bytes).
-- `readTokenHash`, `v`, `duration`, `views` and `n` must be the same on every slice; a slice that differs is rejected, and a missing or out-of-range `duration`, or an out-of-range `views`, gets `400` instead of being clamped.
+- `readTokenHash`, `v`, `duration`, `views` and `n` must be the same on every slice, and so must `burnTokenHash`: if one slice sends it, every slice must send it, identical; a slice that differs is rejected, and a missing or out-of-range `duration`, or an out-of-range `views`, gets `400` instead of being clamped.
 - Slices before the last answer `200 {"status":"ok"}`. The request that completes the file answers `200 {"status":"ok","newId":"<22 chars>"}`; until then the file does not exist and no link can be built. The stored file is the same encrypted blob a single request would have stored.
 - Resending a slice is safe as long as its bytes are identical: it lands in the same place, and for an hour after the file is complete any slice returns the same `newId`. A slice index accepts only the bytes first sent for it; different bytes get `400`, so if you re-encrypt the file (for example after a restart), start a new upload with a new `u`. After that hour the upload id is forgotten, and a resend starts a new upload with a new `newId`. Retry a slice after a network error, a timeout, `408`, `429` or any `5xx` (including Cloudflare's `52x`, and `503 {"status":"retry"}` while another request is finishing the file), with backoff. Do not retry `400 {"status":"error"}`: the slice or its fields are wrong.
 - An upload unfinished for an hour after its last slice is discarded.
@@ -145,6 +148,18 @@ Same request body as `/api/get`. Success is binary and every failure is JSON, so
 - `503 {"status":"retry"}` (`application/json`): safe to retry.
 - `500 {"status":"error"}` (`application/json`): server error; do not retry.
 
+### POST /api/burn (destructive, optional)
+
+    {"id": "<22 chars>", "burnToken": "<64 lowercase hex>", "kind": "message" | "file"}
+
+Deletes a secret with all its remaining views, so the link stops working for everyone. `kind` says which store the id lives in (`message` for `/v/` links, `file` for `/f/` links); the server does not guess, and an id of the other kind answers `no message`. Only whoever created the secret and kept the `burnToken` can burn it; the link holder cannot, and the read token is not accepted. A secret saved without `burnTokenHash` answers `wrong key`. Copies that were already downloaded are not affected, and a download that has already started finishes. It never works on request links (section 9). A server older than this endpoint ignores `burnTokenHash` on save and answers `/api/burn` with `400` and no `status`.
+
+- `200 {"status":"ok"}`: deleted. Every later read answers `no message`.
+- `200 {"status":"wrong key"}`: the token does not match, or is malformed. Nothing is deleted.
+- `200 {"status":"no message"}`: already read, burned or expired, never existed, or `id` is malformed or of the other kind.
+- `200 {"status":"error"}`: malformed request (including a missing or unknown `kind`) or server error. Do not retry.
+- `503 {"status":"retry"}`: contention; nothing was deleted. Safe to retry.
+
 ### POST /api/secretStatus (never uses a view)
 
     {"ids": ["<22 chars>", "..."]}
@@ -164,11 +179,12 @@ Before saving, confirm `saveSchemes` contains `3`. If it does not, the host is t
 - Views or downloads: 1 to 10, default 1
 - `saveSecret` request body: 25 MiB (about 18 MiB of plaintext after encryption and base64)
 - File size (plaintext): just under 250 MiB; 64 KiB is reserved for the IV, tag and multipart overhead. A chunked upload is at most 63 slices of 4 MiB. A single-request (multipart) upload is capped at exactly 100 MiB of body by the CDN, so files over about 100 MiB must be sent in slices
-- `get` and `getFile` request body: 1 KiB
+- `get`, `getFile` and `burn` request body: 1 KiB
 - Requests (section 9): 1 second to 7 days; `request` body 1 KiB; `answer` body 25 MiB; both share the text-save rate limit
 - `secretStatus`: 128 ids, 8 KiB
 - Rate limit, text saves: about 45 per minute per IP, burst 10, then `429`
 - Rate limit, `saveFile` requests (each slice counts): about 120 per minute per IP, burst 63, then `429`
+- Rate limit, `burn`: same as text saves
 - Rate limit, reads: about 60 per minute per IP, burst 15, then `429`
 - Rate limit, `secretStatus`: about 240 per minute per IP, burst 30, then `429`
 

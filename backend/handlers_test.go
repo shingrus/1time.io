@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +50,7 @@ func restoreHandlerHooks(t *testing.T) {
 	originalRequestNotes := requestNotesFunc
 	originalIncrementStoredSecretCounters := incrementStoredSecretCountersFunc
 	originalPublishFileUpload := publishFileUploadFunc
+	originalBurn := burnFunc
 
 	// Stats are a side effect of saving; stub them out so tests do not need Redis.
 	incrementStoredSecretCountersFunc = func(views int, now time.Time) error { return nil }
@@ -66,6 +68,7 @@ func restoreHandlerHooks(t *testing.T) {
 		requestNotesFunc = originalRequestNotes
 		incrementStoredSecretCountersFunc = originalIncrementStoredSecretCounters
 		publishFileUploadFunc = originalPublishFileUpload
+		burnFunc = originalBurn
 	})
 }
 
@@ -2642,5 +2645,499 @@ func TestAPIRequestSecretRejectsInvalidNotes(t *testing.T) {
 		if response["status"] != "error" || response["newId"] != "0" {
 			t.Fatalf("%s note -> %v, want error", name, response)
 		}
+	}
+}
+
+func useRedisForBurn(t *testing.T, client *redis.Client) {
+	t.Helper()
+	restoreHandlerHooks(t)
+	useFreshStats(t)
+
+	burnFunc = func(storeKey, burnToken string) (string, error) {
+		return burnRecord(client, storeKey, burnToken)
+	}
+	consumeMessageFromStorageFunc = func(key, hashedKey string) (StoredMessage, int, int, string, error) {
+		return consumeMessageFromStorageWithClient(client, key, hashedKey)
+	}
+	reserveFileDownloadFunc = func(key, hashedKey string) (FileDownloadReservation, string, error) {
+		return reserveFileDownloadWithClient(client, key, hashedKey)
+	}
+}
+
+var (
+	testReadToken = strings.Repeat("a", hashedKeyHexLen)
+	testBurnToken = strings.Repeat("b", hashedKeyHexLen)
+)
+
+func burnableMessage(views int) StoredMessage {
+	return StoredMessage{Encrypted: true, Message: "ciphertext", HashedKey: v3StoredHash(testReadToken), Version: secretSchemeV3, Views: views, BurnTokenHash: sha256Hex(testBurnToken)}
+}
+
+func burnableFile(t *testing.T, client *redis.Client, views int) string {
+	t.Helper()
+	filePath := filepath.Join(t.TempDir(), testFileID+".enc")
+	if err := os.WriteFile(filePath, []byte("encrypted file bytes"), 0o600); err != nil {
+		t.Fatalf("WriteFile error: %v", err)
+	}
+	storeTestFile(t, client, testFileID, StoredFile{Encrypted: true, FileUri: filePath, HashedKey: v3StoredHash(testReadToken), Version: secretSchemeV3, Views: views, BurnTokenHash: sha256Hex(testBurnToken)}, time.Minute)
+	return filePath
+}
+
+func burnBody(id, burnToken, kind string) string {
+	return `{"id":"` + id + `","burnToken":"` + burnToken + `","kind":"` + kind + `"}`
+}
+
+func readBody(id string) string {
+	return `{"id":"` + id + `","hashedKey":"` + testReadToken + `"}`
+}
+
+func burnCount(field string) int64 {
+	appStats.mu.Lock()
+	defer appStats.mu.Unlock()
+	return appStats.pending[counterField{burnCounter, field}]
+}
+
+func postBurn(t *testing.T, body string) string {
+	t.Helper()
+	code, decoded := postRequestAPI(t, apiBurn, "/api/burn", body)
+	status, _ := decoded["status"].(string)
+	if status == "retry" && code != http.StatusServiceUnavailable {
+		t.Fatalf("retry answered with code %d, want 503", code)
+	}
+	return status
+}
+
+func TestAPIBurnTextSingleViewThenReadFindsNothing(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	storeTestMessage(t, client, testStorageID, burnableMessage(0), time.Minute)
+
+	if status := postBurn(t, burnBody(testStorageID, testBurnToken, "message")); status != "ok" {
+		t.Fatalf("burn = %q, want ok", status)
+	}
+	if err := client.Get(getStoreKey(testStorageID)).Err(); err != redis.Nil {
+		t.Fatalf("record still exists after burn: %v", err)
+	}
+	if _, read := postRequestAPI(t, apiGetMessage, "/api/get", readBody(testStorageID)); read["status"] != "no message" {
+		t.Fatalf("read after burn = %v, want no message", read)
+	}
+	if status := postBurn(t, burnBody(testStorageID, testBurnToken, "message")); status != "no message" {
+		t.Fatalf("second burn = %q, want no message", status)
+	}
+	if burnCount("message") != 1 || burnCount("file") != 0 {
+		t.Fatalf("burn counters = %d/%d, want 1/0", burnCount("message"), burnCount("file"))
+	}
+}
+
+func TestAPIBurnTextRemovesAllRemainingViews(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	storeTestMessage(t, client, testStorageID, burnableMessage(5), time.Minute)
+
+	if status := postBurn(t, burnBody(testStorageID, testBurnToken, "message")); status != "ok" {
+		t.Fatalf("burn = %q, want ok", status)
+	}
+	for i := 0; i < 2; i++ {
+		if _, read := postRequestAPI(t, apiGetMessage, "/api/get", readBody(testStorageID)); read["status"] != "no message" {
+			t.Fatalf("read %d after burn = %v, want no message", i, read)
+		}
+	}
+}
+
+func TestAPIBurnMultiViewMessageStillBurnableAfterARead(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	storeTestMessage(t, client, testStorageID, burnableMessage(3), time.Minute)
+
+	if _, read := postRequestAPI(t, apiGetMessage, "/api/get", readBody(testStorageID)); read["status"] != "ok" || read["viewsLeft"] != float64(2) {
+		t.Fatalf("read = %v, want ok with 2 views left", read)
+	}
+	if status := postBurn(t, burnBody(testStorageID, testBurnToken, "message")); status != "ok" {
+		t.Fatalf("burn after a read = %q, want ok", status)
+	}
+}
+
+func TestAPIBurnWrongTokensLeaveTheSecretIntact(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	storeTestMessage(t, client, testStorageID, burnableMessage(3), time.Minute)
+
+	for name, wrong := range map[string]string{
+		"another token":        strings.Repeat("e", hashedKeyHexLen),
+		"the read token":       testReadToken,
+		"the stored read hash": v3StoredHash(testReadToken),
+		"the stored burn hash": sha256Hex(testBurnToken),
+	} {
+		if status := postBurn(t, burnBody(testStorageID, wrong, "message")); status != "wrong key" {
+			t.Fatalf("burn with %s = %q, want wrong key", name, status)
+		}
+	}
+	if _, read := postRequestAPI(t, apiGetMessage, "/api/get", readBody(testStorageID)); read["status"] != "ok" || read["viewsLeft"] != float64(2) {
+		t.Fatalf("read after failed burns = %v, want ok with 2 views left", read)
+	}
+	if burnCount("message") != 0 {
+		t.Fatalf("failed burns counted: %d", burnCount("message"))
+	}
+}
+
+func TestAPIBurnRecordWithoutBurnHashCannotBeBurned(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+
+	legacy := StoredMessage{Encrypted: true, Message: "ciphertext", HashedKey: testReadToken, Views: 2}
+	storeTestMessage(t, client, testStorageID, legacy, time.Minute)
+
+	for _, token := range []string{testBurnToken, testReadToken, strings.Repeat("0", hashedKeyHexLen)} {
+		if status := postBurn(t, burnBody(testStorageID, token, "message")); status != "wrong key" {
+			t.Fatalf("burn of a record without a burn hash = %q, want wrong key", status)
+		}
+	}
+	if _, read := postRequestAPI(t, apiGetMessage, "/api/get", readBody(testStorageID)); read["status"] != "ok" {
+		t.Fatalf("legacy record without the field no longer reads: %v", read)
+	}
+}
+
+func TestAPIBurnLegacyV2RecordWithBurnHash(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+
+	record := burnableMessage(3)
+	record.HashedKey, record.Version = testReadToken, 0
+	storeTestMessage(t, client, testStorageID, record, time.Minute)
+
+	if status := postBurn(t, burnBody(testStorageID, testBurnToken, "message")); status != "ok" {
+		t.Fatalf("burn = %q, want ok", status)
+	}
+}
+
+func TestAPIBurnFileRemovesRecordAndBlob(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	filePath := burnableFile(t, client, 4)
+
+	for _, wrong := range []string{strings.Repeat("f", hashedKeyHexLen), testReadToken} {
+		if status := postBurn(t, burnBody(testFileID, wrong, "file")); status != "wrong key" {
+			t.Fatalf("burn with wrong token = %q, want wrong key", status)
+		}
+	}
+	if _, err := os.Stat(filePath); err != nil {
+		t.Fatalf("blob lost after wrong-token burns: %v", err)
+	}
+	if status := postBurn(t, burnBody(testFileID, testBurnToken, "file")); status != "ok" {
+		t.Fatalf("burn = %q, want ok", status)
+	}
+	if err := client.Get(getFileStoreKey(testFileID)).Err(); err != redis.Nil {
+		t.Fatalf("file record still exists after burn: %v", err)
+	}
+	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
+		t.Fatalf("blob still on disk after burn, stat err=%v", err)
+	}
+	if status := postBurn(t, burnBody(testFileID, testBurnToken, "file")); status != "no message" {
+		t.Fatalf("second burn = %q, want no message", status)
+	}
+	if burnCount("file") != 1 {
+		t.Fatalf("file burn counter = %d, want 1", burnCount("file"))
+	}
+}
+
+func TestAPIBurnFileStillBurnableAfterOneDownload(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	filePath := burnableFile(t, client, 3)
+
+	reservation, status, err := reserveFileDownloadWithClient(client, testFileID, testReadToken)
+	if err != nil || status != "ok" || reservation.ViewsLeft != 2 {
+		t.Fatalf("reserve = %q, %v, views left %d; want ok with 2 left", status, err, reservation.ViewsLeft)
+	}
+	_ = reservation.File.Close()
+
+	if burned := postBurn(t, burnBody(testFileID, testBurnToken, "file")); burned != "ok" {
+		t.Fatalf("burn after a download = %q, want ok", burned)
+	}
+	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
+		t.Fatalf("blob still on disk after burn, stat err=%v", err)
+	}
+}
+
+func TestAPIBurnFileLetsAnOpenDownloadFinish(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	burnableFile(t, client, 3)
+
+	reservation, status, err := reserveFileDownloadWithClient(client, testFileID, testReadToken)
+	if err != nil || status != "ok" {
+		t.Fatalf("reserve = %q, %v, want ok", status, err)
+	}
+	defer reservation.File.Close()
+
+	if burned := postBurn(t, burnBody(testFileID, testBurnToken, "file")); burned != "ok" {
+		t.Fatalf("burn = %q, want ok", burned)
+	}
+	got, readErr := io.ReadAll(reservation.File)
+	if readErr != nil || string(got) != "encrypted file bytes" {
+		t.Fatalf("open download read %q, %v; want the full file", got, readErr)
+	}
+	if _, status, _ := reserveFileDownloadWithClient(client, testFileID, testReadToken); status != "no message" {
+		t.Fatalf("reserve after burn = %q, want no message", status)
+	}
+}
+
+func TestAPIBurnRejectsInvalidInput(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	storeTestMessage(t, client, testStorageID, burnableMessage(0), time.Minute)
+
+	token := testBurnToken
+	cases := []struct {
+		name, body, want string
+	}{
+		{"short id", burnBody("short", token, "message"), "no message"},
+		{"id with path characters", burnBody("../../etc/passwdAAAAAAA", token, "message"), "no message"},
+		{"short token", burnBody(testStorageID, "abc", "message"), "wrong key"},
+		{"uppercase token", burnBody(testStorageID, strings.ToUpper(token), "message"), "wrong key"},
+		{"missing token", `{"id":"` + testStorageID + `","kind":"message"}`, "wrong key"},
+		{"missing kind", `{"id":"` + testStorageID + `","burnToken":"` + token + `"}`, "error"},
+		{"unknown kind", burnBody(testStorageID, token, "request"), "error"},
+		{"kind is case sensitive", burnBody(testStorageID, token, "File"), "error"},
+		{"not json", `not json`, "error"},
+		{"empty body", ``, "error"},
+	}
+	for _, tc := range cases {
+		if got := postBurn(t, tc.body); got != tc.want {
+			t.Fatalf("%s: burn = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if err := client.Get(getStoreKey(testStorageID)).Err(); err != nil {
+		t.Fatalf("secret lost to invalid burns: %v", err)
+	}
+	if burnCount("message") != 0 || burnCount("file") != 0 {
+		t.Fatalf("invalid burns were counted")
+	}
+}
+
+func TestAPIBurnRejectsOversizedBody(t *testing.T) {
+	restoreHandlerHooks(t)
+	useFreshStats(t)
+	burnFunc = func(string, string) (string, error) {
+		t.Fatal("burn ran for an oversized body")
+		return "", nil
+	}
+
+	body := `{"id":"` + testStorageID + `","burnToken":"` + testBurnToken + `","kind":"message","pad":"` + strings.Repeat("x", maxLookupBodyBytes) + `"}`
+	if status := postBurn(t, body); status != "error" {
+		t.Fatalf("oversized burn = %q, want error", status)
+	}
+}
+
+func TestAPIBurnReturnsRetryableContention(t *testing.T) {
+	restoreHandlerHooks(t)
+	useFreshStats(t)
+	burnFunc = func(string, string) (string, error) { return "retry", errConsumeMessageContention }
+
+	for _, kind := range []string{"message", "file"} {
+		code, decoded := postRequestAPI(t, apiBurn, "/api/burn", burnBody(testStorageID, testBurnToken, kind))
+		if code != http.StatusServiceUnavailable || decoded["status"] != "retry" {
+			t.Fatalf("%s contention = %d %v, want 503 retry", kind, code, decoded)
+		}
+	}
+	if burnCount("message") != 0 || burnCount("file") != 0 {
+		t.Fatalf("contention was counted as a burn")
+	}
+}
+
+func TestAPIBurnNeverTouchesRequests(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+
+	answerToken := strings.Repeat("c", hashedKeyHexLen)
+	saveTestRequest(t, client, SecretRequest{ReadTokenHash: sha256Hex(testReadToken), AnswerTokenHash: sha256Hex(answerToken), Duration: 3600})
+	answer := burnableMessage(0)
+	storeTestMessage(t, client, testRequestID, answer, time.Minute)
+
+	for _, kind := range []string{"message", "file"} {
+		if status := postBurn(t, burnBody(testRequestID, testBurnToken, kind)); status != "no message" {
+			t.Fatalf("burn of a request id as %s = %q, want no message", kind, status)
+		}
+	}
+	if err := client.Get(getRequestKey(testRequestID)).Err(); err != nil {
+		t.Fatalf("pending request lost: %v", err)
+	}
+	if err := client.Get(getStoreKey(testRequestID)).Err(); err != nil {
+		t.Fatalf("request answer lost: %v", err)
+	}
+}
+
+func TestAPIBurnKindMismatchDoesNothing(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	filePath := burnableFile(t, client, 0)
+	storeTestMessage(t, client, testStorageID, burnableMessage(0), time.Minute)
+
+	if status := postBurn(t, burnBody(testStorageID, testBurnToken, "file")); status != "no message" {
+		t.Fatalf("text id burned as file = %q, want no message", status)
+	}
+	if status := postBurn(t, burnBody(testFileID, testBurnToken, "message")); status != "no message" {
+		t.Fatalf("file id burned as text = %q, want no message", status)
+	}
+	if err := client.Get(getStoreKey(testStorageID)).Err(); err != nil {
+		t.Fatalf("text secret lost to a mismatched burn: %v", err)
+	}
+	if err := client.Get(getFileStoreKey(testFileID)).Err(); err != nil {
+		t.Fatalf("file record lost to a mismatched burn: %v", err)
+	}
+	if _, err := os.Stat(filePath); err != nil {
+		t.Fatalf("blob lost to a mismatched burn: %v", err)
+	}
+}
+
+func TestAPIHandlerRoutesBurn(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForBurn(t, client)
+	storeTestMessage(t, client, testStorageID, burnableMessage(0), time.Minute)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/burn", strings.NewReader(burnBody(testStorageID, testBurnToken, "message")))
+	rec := httptest.NewRecorder()
+	apiHandler(rec, req)
+
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("/api/burn via apiHandler = %d %s, want 200 ok", rec.Code, rec.Body.String())
+	}
+	if err := client.Get(getStoreKey(testStorageID)).Err(); err != redis.Nil {
+		t.Fatalf("secret still exists after routed burn: %v", err)
+	}
+}
+
+func TestAPISaveSecretStoresAndValidatesBurnTokenHash(t *testing.T) {
+	restoreHandlerHooks(t)
+
+	var stored StoredMessage
+	saves := 0
+	saveToStorageFunc = func(value interface{}, duration time.Duration, views int) (string, error) {
+		saves++
+		raw, _ := value.([]byte)
+		_ = json.Unmarshal(raw, &stored)
+		return "msg", nil
+	}
+	save := func(extra string) (int, []byte) {
+		return apiSaveSecret(httptest.NewRequest(http.MethodPost, "/api/saveSecret",
+			strings.NewReader(`{"secretMessage":"ciphertext","readTokenHash":"`+validReadTokenHash+`","v":3,"duration":60`+extra+`}`)))
+	}
+
+	if _, response := save(`,"burnTokenHash":"` + sha256Hex(testBurnToken) + `"`); !strings.Contains(string(response), `"status":"ok"`) || stored.BurnTokenHash != sha256Hex(testBurnToken) {
+		t.Fatalf("save with burn hash = %s, stored %q", response, stored.BurnTokenHash)
+	}
+	stored = StoredMessage{}
+	if _, response := save(``); !strings.Contains(string(response), `"status":"ok"`) || stored.BurnTokenHash != "" {
+		t.Fatalf("save without burn hash = %s, stored %q", response, stored.BurnTokenHash)
+	}
+	saves = 0
+	for _, bad := range []string{"abc", strings.ToUpper(sha256Hex("x")), sha256Hex("x") + "0"} {
+		if _, response := save(`,"burnTokenHash":"` + bad + `"`); !strings.Contains(string(response), `"status":"error"`) {
+			t.Fatalf("save with burn hash %q = %s, want error", bad, response)
+		}
+	}
+	if saves != 0 {
+		t.Fatalf("invalid burn hashes were stored: %d saves", saves)
+	}
+}
+
+func multipartFileRequest(t *testing.T, fields map[string]string) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, _ := writer.CreateFormFile("file", "secret.enc")
+	_, _ = part.Write([]byte("encrypted file bytes"))
+	for name, value := range fields {
+		_ = writer.WriteField(name, value)
+	}
+	_ = writer.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/saveFile", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	return req
+}
+
+func TestAPISaveSecretFileStoresAndValidatesBurnTokenHash(t *testing.T) {
+	restoreHandlerHooks(t)
+	originalDir := fileStorageDir
+	fileStorageDir = t.TempDir()
+	t.Cleanup(func() { fileStorageDir = originalDir })
+
+	var record StoredFile
+	records := 0
+	setFileRecordFunc = func(storeKey string, value interface{}, duration time.Duration) (bool, error) {
+		records++
+		raw, _ := value.([]byte)
+		_ = json.Unmarshal(raw, &record)
+		return true, nil
+	}
+	base := func(burn string) map[string]string {
+		fields := map[string]string{"readTokenHash": validReadTokenHash, "v": "3", "duration": "120"}
+		if burn != "" {
+			fields["burnTokenHash"] = burn
+		}
+		return fields
+	}
+
+	if _, response := apiSaveSecretFile(multipartFileRequest(t, base(sha256Hex(testBurnToken)))); !strings.Contains(string(response), `"status":"ok"`) || record.BurnTokenHash != sha256Hex(testBurnToken) {
+		t.Fatalf("file save with burn hash = %s, stored %q", response, record.BurnTokenHash)
+	}
+	records = 0
+	if _, response := apiSaveSecretFile(multipartFileRequest(t, base("not-a-hash"))); !strings.Contains(string(response), `"status":"error"`) || records != 0 {
+		t.Fatalf("file save with invalid burn hash = %s, %d records", response, records)
+	}
+}
+
+func TestAPISaveFileChunkedCarriesTheBurnTokenHash(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	useRedisForBurn(t, client)
+	setFileRecordFunc = func(storeKey string, value interface{}, ttl time.Duration) (bool, error) {
+		return client.SetNX(getFileStoreKey(storeKey), value, ttl).Result()
+	}
+
+	burnHash := sha256Hex(testBurnToken)
+	fields := func(burn string) map[string]string {
+		f := map[string]string{"readTokenHash": v3StoredHash(testReadToken), "v": "3", "duration": "120", "views": "2"}
+		if burn != "" {
+			f["burnTokenHash"] = burn
+		}
+		return f
+	}
+	bodies := chunkBodies(fileChunkBytes, 10)
+
+	if code, _ := apiSaveFileChunk(chunkRequestWithFields(testUploadID, 0, 2, fields("nothex"), bodies[0])); code != http.StatusBadRequest {
+		t.Fatalf("invalid burn hash on a slice = %d, want 400", code)
+	}
+	if code, _ := apiSaveFileChunk(chunkRequestWithFields(testUploadID, 0, 2, fields(burnHash), bodies[0])); code != http.StatusOK {
+		t.Fatalf("first slice = %d, want 200", code)
+	}
+	if code, _ := apiSaveFileChunk(chunkRequestWithFields(testUploadID, 1, 2, fields(strings.Repeat("1", hashedKeyHexLen)), bodies[1])); code != http.StatusBadRequest {
+		t.Fatalf("slice with a different burn hash = %d, want 400", code)
+	}
+	if code, _ := apiSaveFileChunk(chunkRequestWithFields(testUploadID, 1, 2, fields(""), bodies[1])); code != http.StatusBadRequest {
+		t.Fatalf("slice without the burn hash = %d, want 400", code)
+	}
+	code, raw := apiSaveFileChunk(chunkRequestWithFields(testUploadID, 1, 2, fields(burnHash), bodies[1]))
+	var done struct {
+		NewId string `json:"newId"`
+	}
+	_ = json.Unmarshal(raw, &done)
+	if code != http.StatusOK || done.NewId == "" {
+		t.Fatalf("last slice = %d %s, want the new id", code, raw)
+	}
+
+	var record StoredFile
+	value, err := client.Get(getFileStoreKey(done.NewId)).Result()
+	if err != nil || json.Unmarshal([]byte(value), &record) != nil || record.BurnTokenHash != burnHash {
+		t.Fatalf("published record = %s, %v; want it to carry the burn hash", value, err)
+	}
+	if code, _ := apiSaveFileChunk(chunkRequestWithFields(testUploadID, 1, 2, fields(burnHash), bodies[1])); code != http.StatusOK {
+		t.Fatalf("resend after publication = %d, want 200", code)
+	}
+
+	if status := postBurn(t, burnBody(done.NewId, testBurnToken, "file")); status != "ok" {
+		t.Fatalf("burn of the chunked file = %q, want ok", status)
+	}
+	if _, err := os.Stat(filepath.Join(fileStorageDir, done.NewId+".enc")); !os.IsNotExist(err) {
+		t.Fatalf("blob still on disk, stat err=%v", err)
 	}
 }

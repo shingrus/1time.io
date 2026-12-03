@@ -1,7 +1,8 @@
 /**
  * Browser-local list for My Secrets.
- * Stores only id, kind, view allowance and timestamps; never plaintext, keys,
- * or human labels.
+ * Stores id, kind, view allowance, timestamps and, for links created here, the
+ * burn token; never plaintext, keys, passphrases or human labels. The burn
+ * token can only delete the secret: it cannot fetch or decrypt it.
  * Expired entries are pruned locally before status checks.
  */
 const STORAGE_KEY = '1time.secretsList.v1';
@@ -15,6 +16,9 @@ const MAX_ENTRIES = 128;
  *                                entries written before this was recorded.
  * @property {number} createdAt   ms epoch.
  * @property {number} expiresAt   ms epoch.
+ * @property {string} [burnToken] Random sender-only token that burns the secret; reads nothing.
+ *                                Absent on entries written before burning existed.
+ * @property {boolean} [burned]   The sender burned it from this browser.
  */
 
 function readRaw() {
@@ -61,12 +65,21 @@ export function removeSecret(id) {
     saveSecrets(readRaw().filter((e) => e && e.id !== id));
 }
 
+export function finishSecret(id, burned = false) {
+    if (!id || typeof localStorage === 'undefined') return;
+    saveSecrets(readRaw().map((e) => {
+        if (!e || e.id !== id) return e;
+        const {burnToken, ...rest} = e;
+        return burned ? {...rest, burned: true} : rest;
+    }));
+}
+
 /**
  * Record a freshly created secret. Best-effort and never throws.
  *
- * @param {{id: string, kind?: 'message'|'file', durationSeconds?: number, views?: number}} params
+ * @param {{id: string, kind?: 'message'|'file', durationSeconds?: number, views?: number, burnToken?: string}} params
  */
-export function recordSecret({id, kind = 'message', durationSeconds = 86400, views = 1}) {
+export function recordSecret({id, kind = 'message', durationSeconds = 86400, views = 1, burnToken}) {
     if (!id || typeof localStorage === 'undefined') return;
 
     const createdAt = Date.now();
@@ -76,6 +89,7 @@ export function recordSecret({id, kind = 'message', durationSeconds = 86400, vie
         views,
         createdAt,
         expiresAt: createdAt + durationSeconds * 1000,
+        ...(burnToken && {burnToken}),
     };
 
     const list = loadSecrets().filter((e) => e && e.id !== id);
@@ -83,7 +97,7 @@ export function recordSecret({id, kind = 'message', durationSeconds = 86400, vie
     saveSecrets(list.length > MAX_ENTRIES ? list.slice(list.length - MAX_ENTRIES) : list);
 }
 
-export const API_BASE = import.meta.env.PUBLIC_API_URL || '/api/';
+export const API_BASE = import.meta.env?.PUBLIC_API_URL || '/api/';
 
 const STATUS_TIMEOUT_MS = 10000;
 
@@ -111,6 +125,28 @@ export async function fetchStatusReport(ids) {
     } catch {
         return null;
     }
+}
+
+export async function burnSecret({id, kind, burnToken}) {
+    // Only the backend's own 503 {"status":"retry"} proves nothing was deleted.
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const res = await fetch(`${API_BASE}burn`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({id, burnToken, kind}),
+                signal: AbortSignal.timeout?.(STATUS_TIMEOUT_MS),
+            });
+            const data = await res.json();
+            if (res.status === 400 && typeof data?.status !== 'string') return 'unsupported';
+            const status = typeof data.status === 'string' ? data.status : 'error';
+            if (status !== 'retry' || res.status !== 503) return status === 'retry' ? 'error' : status;
+        } catch {
+            return 'error';
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    return 'error';
 }
 
 /**

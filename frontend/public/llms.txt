@@ -89,7 +89,7 @@ Key facts:
 Developer facts:
 - No API key, account, or signup is required to create or read links through the API
 - Encryption is client-side, so the API only ever receives ciphertext: AES-256-GCM with keys derived by HKDF-SHA256 (salt `onetimelink:v2`); the current save scheme is v3, which uploads only SHA-256 of the read token
-- Endpoints, all POST: `/api/saveSecret`, `/api/saveFile`, `/api/get`, `/api/getFile`, `/api/secretStatus` (non-consuming), `/api/ss` (supported schemes)
+- Endpoints, all POST: `/api/saveSecret`, `/api/saveFile`, `/api/get`, `/api/getFile`, `/api/secretStatus` (non-consuming), `/api/burn` (the creator's burn token deletes a secret and all its remaining views), `/api/ss` (supported schemes)
 - Limits: 1 to 10 views per link, expiry from 1 second to 30 days (default 1 day), files up to 250 MB, roughly 45 saves and 60 reads per minute per IP
 - Reads are destructive: `/api/get` and `/api/getFile` consume a view, and only HTTP 503 with body `{"status":"retry"}` is safe to retry
 - The hosted API sends no CORS headers, so browser JavaScript on another site cannot call it; use a native app, a server, a CLI, or a browser extension background script, or self-host

@@ -4,6 +4,7 @@ import {
     decryptSecretMessage,
     encryptSecretMessage,
     getRandomString,
+    hashReadToken,
     hashSecretKey,
 } from './protocol.mjs';
 
@@ -43,6 +44,12 @@ export function buildSecretLink(randomString, newId) {
     return buildProtocolSecretLink(window.location.origin, randomString, newId);
 }
 
+export async function createBurnToken() {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const burnToken = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return {burnToken, burnTokenHash: await hashReadToken(burnToken)};
+}
+
 export async function createSecretLink(secretMessage, options = {}) {
     // views: 1 (default, burn after reading) or N > 1 (up to the backend's maxViews).
     const {secretKey = '', durationSeconds = Constants.defaultDurationSeconds, views = 1} = options;
@@ -57,10 +64,12 @@ export async function createSecretLink(secretMessage, options = {}) {
     // verify a reader without ever holding a value that could read the secret.
     // Readers are unaffected — they still send the token, exactly as before.
     const {encryptedMessage, readTokenHash} = await encryptSecretMessage(secretMessage, fullSecretKey);
+    const {burnToken, burnTokenHash} = await createBurnToken();
 
     const data = await postJson('saveSecret', {
         secretMessage: encryptedMessage,
         readTokenHash,
+        burnTokenHash,
         v: Constants.saveSchemeVersion,
         duration: durationSeconds,
         ...(views !== 1 && {views}),
@@ -74,7 +83,7 @@ export async function createSecretLink(secretMessage, options = {}) {
     // util chunk (which every page loads). Fire-and-forget: best-effort, must not
     // delay showing the link or run on pages that don't create secrets.
     void import('./mySecrets.js')
-        .then(({recordSecret}) => recordSecret({id: data.newId, kind: 'message', durationSeconds, views}))
+        .then(({recordSecret}) => recordSecret({id: data.newId, kind: 'message', durationSeconds, views, burnToken}))
         .catch(() => {});
 
     return {
