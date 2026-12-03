@@ -4,6 +4,10 @@ import {answerLinkFor, decideRequestStatus, loadRequestEntries, markRequestAnswe
 export type RequestStatus = 'checking' | 'waiting' | 'answered' | 'expired' | 'done';
 
 const REFRESH_MS = 30_000;
+const SLOW_AFTER_MS = 10 * 60_000;
+const SLOW_REFRESH_MS = 120_000;
+const SLOWEST_AFTER_MS = 60 * 60_000;
+const SLOWEST_REFRESH_MS = 600_000;
 const STATUS_CHUNK = 100;
 const notificationsSupported = () => 'Notification' in window && !/Android/i.test(navigator.userAgent);
 
@@ -54,6 +58,7 @@ export function watchRequests(options: RequestsWatchOptions) {
     let answerArrived = false;
     let timer: number | undefined;
     let nextCheckAt = 0;
+    let sessionStart = Date.now();
     let inFlight = false;
     const openNotifications = new Set<Notification>();
     let generation = 0;
@@ -164,17 +169,19 @@ export function watchRequests(options: RequestsWatchOptions) {
     };
 
     function stopTimer() {
-        if (timer) clearInterval(timer);
+        if (timer) clearTimeout(timer);
         timer = undefined;
     }
 
     const startTimer = () => {
         stopTimer();
-        nextCheckAt = Date.now() + REFRESH_MS;
-        timer = window.setInterval(() => {
-            nextCheckAt = Date.now() + REFRESH_MS;
+        const waited = Date.now() - sessionStart;
+        const wait = waited < SLOW_AFTER_MS ? REFRESH_MS : waited < SLOWEST_AFTER_MS ? SLOW_REFRESH_MS : SLOWEST_REFRESH_MS;
+        nextCheckAt = Date.now() + wait;
+        timer = window.setTimeout(() => {
+            startTimer();
             void refresh();
-        }, REFRESH_MS);
+        }, wait);
     };
 
     notifyBtn.addEventListener('click', async () => {
@@ -184,7 +191,10 @@ export function watchRequests(options: RequestsWatchOptions) {
     });
 
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && entries.length > 0) void refresh();
+        if (document.hidden || entries.length === 0) return;
+        sessionStart = Date.now();
+        if (timer) startTimer();
+        void refresh();
     });
 
     window.addEventListener('pagehide', () => {
@@ -195,6 +205,7 @@ export function watchRequests(options: RequestsWatchOptions) {
         secondsToNextCheck: () => (timer ? Math.max(0, Math.ceil((nextCheckAt - Date.now()) / 1000)) : undefined),
         async checkNow() {
             if (entries.length === 0) return;
+            sessionStart = Date.now();
             await refresh();
             if (timer) startTimer();
         },
@@ -202,8 +213,9 @@ export function watchRequests(options: RequestsWatchOptions) {
             entries = loadRequestEntries().filter(matches);
             render();
             if (entries.length > 0) {
+                sessionStart = Date.now();
                 void refresh();
-                if (!timer) startTimer();
+                startTimer();
             }
         },
         start() {
@@ -212,6 +224,7 @@ export function watchRequests(options: RequestsWatchOptions) {
             entries = loadRequestEntries().filter(matches);
             statuses.clear();
             answerArrived = false;
+            sessionStart = Date.now();
             stopTimer();
             document.title = originalTitle;
             render();
