@@ -222,8 +222,8 @@ class RequestMetricsTest(unittest.TestCase):
         self.assertEqual(row["dau"], 4)
         self.assertEqual(row["senders"], 1)
         self.assertEqual(row["receivers"], 0)
-        self.assertEqual(rows[0][-3:], ["requesters", "answerers", "request_openers"])
-        self.assertEqual(rows[1][-3:], [1, 1, 1])
+        self.assertEqual(rows[0][-4:], ["requesters", "answerers", "request_openers", "burners"])
+        self.assertEqual(rows[1][-4:], [1, 1, 1, 0])
 
         now = exporter.dt.datetime(2026, 9, 26, tzinfo=exporter.dt.timezone.utc)
         hourly = exporter.build_hourly_rows(selected, now=now)
@@ -234,6 +234,32 @@ class RequestMetricsTest(unittest.TestCase):
         self.assertEqual(by_hour[11]["requests_cum"], 1)
         self.assertEqual(by_hour[11]["answers_cum"], 1)
         self.assertEqual(by_hour[11]["request_opens_cum"], 1)
+
+    def test_burn_counts_only_the_ok_body(self):
+        for status, size in (("ok", 15), ("error", 18), ("wrong key", 22), ("no message", 23)):
+            self.assertEqual(len('{"status":"%s"}' % status), size)
+        self.assertEqual(exporter.BURN_OK_BODY_SIZE, 15)
+
+        bucket = self.bucket_for([
+            self.line("/api/burn", 200, 15, "10.0.0.1"),
+            self.line("/api/burn", 200, 15, "10.0.0.1", hour="11"),
+            self.line("/api/burn", 200, 23, "10.0.0.2"),
+            self.line("/api/burn", 200, 22, "10.0.0.3"),
+            self.line("/api/burn", 200, 18, "10.0.0.4"),
+            self.line("/api/burn", 503, 18, "10.0.0.5"),
+            self.line("/api/burn", 400, 15, "10.0.0.6"),
+        ])
+        self.assertEqual({ip for ip, _ in bucket["burners"]}, {"10.0.0.1"})
+
+        selected = {"2026-09-25": bucket}
+        rows = exporter.build_sender_receiver_rows(selected)
+        row = dict(zip(rows[0], rows[1]))
+        self.assertEqual((row["burners"], row["dau"]), (1, 1))
+
+        now = exporter.dt.datetime(2026, 9, 26, tzinfo=exporter.dt.timezone.utc)
+        hourly = exporter.build_hourly_rows(selected, now=now)
+        by_hour = {r[3]: dict(zip(hourly[0], r)) for r in hourly[1:]}
+        self.assertEqual((by_hour[10]["burns"], by_hour[11]["burns"], by_hour[11]["burns_cum"]), (1, 1, 2))
 
 
 if __name__ == "__main__":

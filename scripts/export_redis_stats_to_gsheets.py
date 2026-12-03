@@ -13,6 +13,7 @@ Expected Redis key layout from the Go app:
   - stats:views:file:day:YYYYMMDD:VIEWS      -> per-day files created with VIEWS downloads
   - stats:share:day:YYYYMMDD                 -> hash: tap, request -> daily share-icon presses on the link-ready screen (request = request links, not exported)
   - stats:request:day:YYYYMMDD               -> hash: created, answered, opened -> request-a-secret lifecycle per day
+  - stats:burn:day:YYYYMMDD                  -> hash: message, file -> secrets the sender burned per day (exported as burned_messages, burned_files; none before 2026-12-03)
 
 Nginx sender/receiver analytics:
   - Reads /var/log/nginx/1time.access.log plus every rotated sibling
@@ -33,6 +34,9 @@ Nginx sender/receiver analytics:
     "requester", POST /api/answer with a body of at least 28 bytes is an
     "answerer", and POST /api/get?r=1 is a "request_opener" (not a text
     receiver). All three count as active users but not as senders/receivers.
+  - Burn: POST /api/burn answered 200 with the 15-byte {"status":"ok"} body is
+    a "burner", counted as an active user like the request roles. Its other
+    answers are 18 (error), 22 (wrong key) and 23 (no message) bytes.
   - senders/receivers/dau are unions of those identity sets, so a person who
     sends both a text and a file counts once.
   - wau is the same union taken across the trailing 7 days, deduplicated - a
@@ -132,6 +136,8 @@ SHARE_DAY_KEY_PREFIX = "stats:share:day:"
 SHARE_FIELDS = ("tap",)
 REQUEST_DAY_KEY_PREFIX = "stats:request:day:"
 REQUEST_FIELDS = ("created", "answered", "opened")
+BURN_DAY_KEY_PREFIX = "stats:burn:day:"
+BURN_FIELDS = ("message", "file")
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 TAB_NAMES = (
@@ -174,6 +180,7 @@ SENDER_RECEIVER_COLUMNS = [
     "requesters",
     "answerers",
     "request_openers",
+    "burners",
 ]
 IDENTITY_METRICS = (
     "text_senders",
@@ -183,6 +190,7 @@ IDENTITY_METRICS = (
     "requesters",
     "answerers",
     "request_openers",
+    "burners",
 )
 
 HOURLY_EVENT_FIELDS = {
@@ -193,6 +201,7 @@ HOURLY_EVENT_FIELDS = {
     "requesters": "requests",
     "answerers": "answers",
     "request_openers": "request_opens",
+    "burners": "burns",
 }
 HOURLY_COLUMNS = [
     "ts_key",
@@ -216,6 +225,8 @@ HOURLY_COLUMNS = [
     "requests_cum",
     "answers_cum",
     "request_opens_cum",
+    "burns",
+    "burns_cum",
 ]
 
 NGINX_COMBINED_LOG_RE = re.compile(
@@ -241,6 +252,8 @@ REQUEST_CREATED_BODY_SIZE = 49
 # {"status":"ok","expiresIn":N} is 29-34 bytes; error bodies are at most 23.
 ANSWER_OK_MIN_BODY_SIZE = 28
 CHUNKED_SAVE_DONE_BODY_SIZE = 48
+# {"status":"ok"}; error/wrong key/no message are 18/22/23 bytes.
+BURN_OK_BODY_SIZE = 15
 
 
 def parse_args() -> argparse.Namespace:
@@ -518,6 +531,8 @@ def successful_nginx_metric(entry: Dict[str, object]) -> str | None:
         return None if body_size in SAVE_FAILURE_BODY_SIZES else "file_senders"
     if path == "/api/request":
         return "requesters" if body_size == REQUEST_CREATED_BODY_SIZE else None
+    if path == "/api/burn":
+        return "burners" if body_size == BURN_OK_BODY_SIZE else None
     if path == "/api/answer":
         if body_size is not None and body_size >= ANSWER_OK_MIN_BODY_SIZE:
             return "answerers"
@@ -684,6 +699,7 @@ def build_sender_receiver_rows(
             len(bucket["requesters"]),
             len(bucket["answerers"]),
             len(bucket["request_openers"]),
+            len(bucket["burners"]),
         ])
 
     return rows
@@ -745,6 +761,8 @@ def build_hourly_rows(
                 cumulative["requests"],
                 cumulative["answers"],
                 cumulative["request_opens"],
+                bucket["burns"],
+                cumulative["burns"],
             ])
 
     return rows
@@ -774,6 +792,7 @@ def collect_stats(
         "stored_secrets",
         "stored_files",
         *[f"requests_{field}" for field in REQUEST_FIELDS],
+        *[f"burned_{field}s" for field in BURN_FIELDS],
     ]]
 
     share_daily: Dict[str, Dict[str, int]] = {}
@@ -790,12 +809,20 @@ def collect_stats(
             field: safe_int(count) for field, count in client.hgetall(key).items()
         }
 
-    for day in sorted(set(stored_text_daily) | set(stored_file_daily) | set(request_daily)):
+    burn_daily: Dict[str, Dict[str, int]] = {}
+    for key in scan_keys(client, f"{BURN_DAY_KEY_PREFIX}*"):
+        day = key.removeprefix(BURN_DAY_KEY_PREFIX)
+        burn_daily[day] = {
+            field: safe_int(count) for field, count in client.hgetall(key).items()
+        }
+
+    for day in sorted(set(stored_text_daily) | set(stored_file_daily) | set(request_daily) | set(burn_daily)):
         stored_daily_rows.append([
             day,
             stored_text_daily.get(day, 0),
             stored_file_daily.get(day, 0),
             *[request_daily.get(day, {}).get(field, 0) for field in REQUEST_FIELDS],
+            *[burn_daily.get(day, {}).get(field, 0) for field in BURN_FIELDS],
         ])
 
     # View-counter distribution: how many secrets were created per view bucket.
