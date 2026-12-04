@@ -76,7 +76,7 @@ The wire value is raw bytes: `iv || ciphertext || tag`, with no base64 and no do
 
 ## 4. HTTP API
 
-Base URL: `https://1time.io/api/`, or any self-hosted origin. Every endpoint is `POST`; other methods answer `405`. Append `?src=<app-short-name>` to every request and set a matching `User-Agent`, e.g. `https://1time.io/api/saveSecret?src=webssh` with `User-Agent: WebSSH/32.8`. Use `?src=dev` until your client has a name, and include a contact URL in the `User-Agent` (see section 6).
+Base URL: `https://1time.io/api/`, or any self-hosted origin. Every endpoint is `POST`; other methods answer `405`. Send `?src=` and your own `User-Agent` on every request (section 6).
 
 Most outcomes, including failures, return HTTP `200`: always check the `status` field.
 
@@ -99,7 +99,7 @@ Most outcomes, including failures, return HTTP `200`: always check the `status` 
 
 Response: `{"status":"ok","newId":"<22 chars>"}`, or `{"status":"error","newId":"0"}` for a malformed body, wrong scheme fields, an empty message, or a server error. No reason is given.
 
-Validate `duration` and `views` yourself and reject bad values. The server corrects them silently, so a "90-day" link would expire in one day.
+Validate `duration` and `views` yourself: the server corrects them silently, so a "90-day" link would expire in one day.
 
 ### POST /api/saveFile
 
@@ -196,11 +196,11 @@ Browsers: the hosted API does not send CORS headers, so JavaScript on another we
 
 Self-reported and never used for access control. It lets us see your integration's traffic and reach you before a protocol change.
 
-- Pick a short lowercase name for your app, the way the existing clients do: `cli` (terminal client), `ext` (browser extension), `zap` (Zapier app), `webssh` (WebSSH). Send it on every API URL as `?src=<app-short-name>`, and use the same name in `User-Agent: <ClientName>/<version>`, e.g. `?src=webssh` with `WebSSH/32.8`.
+- Pick a short lowercase name for your app. Send it on every API URL as `?src=<app-short-name>`, and use the same name in `User-Agent: <ClientName>/<version>`, e.g. `https://1time.io/api/saveSecret?src=webssh` with `WebSSH/32.8`.
 - Until your client has a name, send `?src=dev` with `User-Agent: 1time-dev-client/0.1`. Both mark a client written from this spec; replace them before you release.
-- Names already taken: `dev`, `cli`, `ext`, `zap`, `webssh`.
+- Names already taken: `dev`, `cli`, `mcp`, `ext`, `zap`, `webssh`.
 - Always set your own User-Agent: generic library defaults (`python-requests`, `Go-http-client`, `node`) are indistinguishable from scripts and scanners.
-- Put a contact URL in the User-Agent comment, the way crawlers do: `User-Agent: MyApp/1.2 (+https://myapp.example)`. A homepage, a repository or a `mailto:` address all work. Nothing else in a request says who you are, so this is the only way we can reach you before a protocol change.
+- Put a contact URL in the User-Agent comment: `User-Agent: MyApp/1.2 (+https://myapp.example)`. A homepage, a repository or a `mailto:` address all work; it is the only way we can reach you.
 - Built something? Tell us at https://github.com/shingrus/1time/issues and we will list it on https://1time.io/developers/
 
 ## 7. Test vectors
@@ -249,8 +249,7 @@ V5: link parsing
 - [ ] A wrong passphrase returns `wrong key`, and the correct one still works afterwards
 - [ ] Reads retry only on `503` with `{"status":"retry"}`
 - [ ] `duration` and `views` are validated client-side
-- [ ] `?src=` and `User-Agent` are set: `?src=dev` and `1time-dev-client/0.1` while building, your app's short name before release
-- [ ] The released `User-Agent` carries a contact URL: `MyApp/1.2 (+https://myapp.example)`
+- [ ] `?src=` and `User-Agent` are set, with your app's name and a contact URL before release (section 6)
 - [ ] No key, passphrase, readToken or link appears in logs, analytics or crash reports
 
 ## 9. Request a secret (optional)

@@ -15,6 +15,7 @@ import {
     normalizeOrigin,
     parseSecretLink,
 } from './protocol.mjs';
+import {buildRequestLink, createRequestKeys, encryptRequestNote} from './requestProtocol.mjs';
 
 const secretArgWarning = 'Warning: passing the secret in argv may leak via shell history or process listings.\n';
 const passphraseArgWarning = 'Warning: passing the passphrase in argv may leak via shell history or process listings.\n';
@@ -24,23 +25,37 @@ const secondsPerHour = 60 * 60;
 const secondsPerDay = secondsPerHour * 24;
 const maxExpiresInSeconds = 30 * secondsPerDay;
 const defaultExpiresInSeconds = ProtocolConstants.defaultDuration * secondsPerDay;
+const maxRequestExpiresInSeconds = 7 * secondsPerDay;
+const maxRequestNoteLength = 80;
+const requestRetryDelayMs = 400;
+const requestCreateAttempts = 3;
+const answerReadTries = 3;
+const answerPrefix = 'r.';
+const requestKeyLength = ProtocolConstants.randomKeyLen + 2;
+const requesterKeyLength = ProtocolConstants.randomKeyLen;
+const requestIdLength = ProtocolConstants.storageIdLen + 1;
+const answerTokenLength = requestKeyLength + requesterKeyLength + requestIdLength;
+const waitStepMs = 30000;
+const waitStepAfterTenMinutesMs = 60000;
+const waitStepAfterHourMs = 120000;
+const tenMinutesMs = 10 * 60 * 1000;
+const oneHourMs = 60 * 60 * 1000;
+const cancelTimeoutMs = 3000;
 const defaultViews = 1;
 const maxViews = 10;
 // Must equal fileChunkBytes in backend/handlers.go.
 const fileChunkBytes = 4 * 1024 * 1024;
 const chunkRetryDelaysMs = [1000, 2000, 4000, 8000, 15000];
 const isRetryableStatus = (status) => status === 408 || status === 429 || (status >= 500 && status <= 599);
-// Self-reported log marker mirroring the extension's ?src=ext. Not trustworthy
-// attribution — anyone can send it — so nothing may gate on it.
-const clientSource = 'cli';
-
 // package.json ships in the npm tarball even though it is not in "files".
 const {version: cliVersion} = createRequire(import.meta.url)('./package.json');
-// Self-reported, like ?src=cli — a readable log marker, never gated on.
-const userAgent = `1time-cli/${cliVersion}`;
+export {cliVersion};
+// Self-reported log markers mirroring the extension's ?src=ext. Not trustworthy
+// attribution — anyone can send them — so nothing may gate on them.
+const defaultClient = {source: 'cli', userAgent: `1time-cli/${cliVersion}`};
 
-function apiUrl(origin, path) {
-    return buildApiUrl(origin, `${path}?src=${clientSource}`);
+function apiUrl(origin, path, client = defaultClient) {
+    return buildApiUrl(origin, `${path}?src=${client.source}`);
 }
 
 function write(stream, text) {
@@ -55,8 +70,10 @@ export function getHelpText() {
 Usage:
   1time send [--host <host-or-origin>] [--expires-in <Nd|Nh|NdNh>] [--views <N>] [secret]
   1time read [--host <host-or-origin>] <link>
+  1time request [--host <host-or-origin>] [--note <text>] [--expires-in <Nd|Nh|NdNh>] [--wait]
   1time send-file [--host <host-or-origin>] [--expires-in <Nd|Nh|NdNh>] [--views <N>] [--passphrase <passphrase>] <path>
   1time read-file [--host <host-or-origin>] [--passphrase <passphrase>] [--out <path>] <link>
+  1time mcp [--host <host-or-origin>] [--return-plaintext] [--out-dir <dir>]
   1time --help
 
 Input precedence for send:
@@ -67,8 +84,11 @@ Input precedence for send:
 Notes:
   - send-file/read-file support optional passphrases via --passphrase or 1TIME_PASSPHRASE
   - --expires-in supports h and d units, for example 23h, 2d, or 2d23h (default 1d, max 30d)
+  - request: --expires-in defaults to 1d, max 7d; --note is shown to the person answering (max 80 characters)
+  - request --wait prints only the answer on stdout and waits until the request expires
   - --views sets how many times the link can be opened, downloads for files (default 1, max 10)
   - read/read-file report the remaining views on stderr, so stdout stays pipeable
+  - mcp serves tools to an AI assistant over stdio; received secrets go to an owner-only file unless --return-plaintext is set
   - http:// is only allowed for loopback hosts such as 127.0.0.1
 `;
 }
@@ -115,7 +135,7 @@ function resolveOptionalPassphrase({env, values, stderr}) {
     return '';
 }
 
-function parseExpiresIn(value) {
+export function parseExpiresIn(value, maxSeconds = maxExpiresInSeconds, maxLabel = '30d') {
     if (value === undefined) {
         return defaultExpiresInSeconds;
     }
@@ -132,14 +152,14 @@ function parseExpiresIn(value) {
         throw new Error(`Invalid expires-in value "${raw}": duration must be greater than 0.`);
     }
 
-    if (totalSeconds > maxExpiresInSeconds) {
-        throw new Error(`Invalid expires-in value "${raw}": maximum is 30d.`);
+    if (totalSeconds > maxSeconds) {
+        throw new Error(`Invalid expires-in value "${raw}": maximum is ${maxLabel}.`);
     }
 
     return totalSeconds;
 }
 
-function parseViews(value) {
+export function parseViews(value) {
     if (value === undefined) {
         return defaultViews;
     }
@@ -157,24 +177,52 @@ function parseViews(value) {
     return views;
 }
 
-async function postJson({origin, path, payload, fetchImpl}) {
-    const response = await fetchImpl(apiUrl(origin, path), {
+async function readJsonBody(response) {
+    try {
+        return await response.json();
+    } catch {
+        return undefined;
+    }
+}
+
+async function postJson({origin, path, payload, fetchImpl, client = defaultClient, query = '', signal}) {
+    const response = await fetchImpl(`${apiUrl(origin, path, client)}${query}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'User-Agent': userAgent,
+            'User-Agent': client.userAgent,
         },
         body: JSON.stringify(payload),
+        ...(signal && {signal}),
     });
 
     if (!response.ok) {
-        throw new Error(`Request failed with status ${response.status}`);
+        const error = new Error(`Request failed with status ${response.status}`);
+        error.status = response.status;
+        error.body = await readJsonBody(response);
+        throw error;
     }
 
     return response.json();
 }
 
-export async function createSecretLink({host, secret, expiresInSeconds = defaultExpiresInSeconds, views = defaultViews, fetchImpl}) {
+const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+const isExplicitRetry = (error) => error.status === 503 && error.body?.status === 'retry';
+
+async function postJsonWithExplicitRetry(args, {tries, retryDelayMs}) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await postJson(args);
+        } catch (error) {
+            if (attempt >= tries || !isExplicitRetry(error)) {
+                throw error;
+            }
+            await delay(retryDelayMs);
+        }
+    }
+}
+
+export async function createSecretLink({host, secret, expiresInSeconds = defaultExpiresInSeconds, views = defaultViews, fetchImpl, client}) {
     const origin = normalizeOrigin(host || ProtocolConstants.defaultHost);
     const generatedKey = getRandomString(ProtocolConstants.randomKeyLen);
     //left for later passphrase
@@ -193,6 +241,7 @@ export async function createSecretLink({host, secret, expiresInSeconds = default
             views,
         },
         fetchImpl,
+        client,
     });
 
     if (data.status !== 'ok' || !data.newId) {
@@ -269,7 +318,7 @@ async function postFileChunk({url, buildBody, fetchImpl, retryDelaysMs}) {
 
         let response;
         try {
-            response = await fetchImpl(url, {method: 'POST', headers: {'User-Agent': userAgent}, body: buildBody()});
+            response = await fetchImpl(url, {method: 'POST', headers: {'User-Agent': defaultClient.userAgent}, body: buildBody()});
         } catch (error) {
             lastError = error;
             continue;
@@ -370,7 +419,7 @@ async function readFileLink({host, link, passphrase = '', outPath, cwd = process
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'User-Agent': userAgent,
+            'User-Agent': defaultClient.userAgent,
         },
         body: JSON.stringify({
             id: parsedLink.id,
@@ -416,7 +465,7 @@ function parseViewsLeftHeader(value) {
     return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function formatViewsLeft(viewsLeft, noun) {
+export function formatViewsLeft(viewsLeft, noun) {
     if (viewsLeft <= 0) {
         return 'This link is now consumed and has been deleted from the server.\n';
     }
@@ -424,10 +473,87 @@ function formatViewsLeft(viewsLeft, noun) {
     return `This link has ${viewsLeft} ${viewsLeft === 1 ? noun : `${noun}s`} remaining.\n`;
 }
 
-export async function revealSecret({host, link, fetchImpl}) {
+function parseAnswerLink(link, host) {
+    const trimmed = String(link || '').trim();
+    let origin = normalizeOrigin(host || ProtocolConstants.defaultHost);
+    let token = trimmed;
+
+    if (trimmed.includes('://')) {
+        let parsed;
+        try {
+            parsed = new URL(trimmed);
+        } catch {
+            return null;
+        }
+        origin = normalizeOrigin(`${parsed.protocol}//${parsed.host}`);
+        token = parsed.hash.slice(1);
+    } else if (trimmed.startsWith('#')) {
+        token = trimmed.slice(1);
+    }
+
+    if (!token.startsWith(answerPrefix)) {
+        return null;
+    }
+
+    const body = token.slice(answerPrefix.length);
+    if (body.length !== answerTokenLength || !/^[A-Za-z0-9_-]+$/.test(body)) {
+        throw new Error('Invalid answer link');
+    }
+
+    return {
+        origin,
+        requestKey: body.slice(0, requestKeyLength),
+        requesterKey: body.slice(requestKeyLength, requestKeyLength + requesterKeyLength),
+        id: body.slice(requestKeyLength + requesterKeyLength),
+    };
+}
+
+async function readAnswer({answerLink, fetchImpl, client, retryDelayMs = requestRetryDelayMs}) {
+    const data = await postJsonWithExplicitRetry({
+        origin: answerLink.origin,
+        path: 'get',
+        query: '&r=1',
+        payload: {
+            id: answerLink.id,
+            hashedKey: await hashSecretKey(answerLink.requesterKey),
+        },
+        fetchImpl,
+        client,
+    }, {tries: answerReadTries, retryDelayMs});
+
+    if (data.status === 'wrong key') {
+        throw codedError('ANSWER_UNAVAILABLE', 'This answer link is damaged.');
+    }
+
+    if (data.status === 'no message') {
+        throw codedError('ANSWER_UNAVAILABLE', 'No answer to read: it was already read, has not arrived yet, or the request expired.');
+    }
+
+    if (data.status !== 'ok' || typeof data.cryptedMessage !== 'string' || data.cryptedMessage.length === 0) {
+        throw new Error('Failed to read answer');
+    }
+
+    return {secret: await decryptSecretMessage(data.cryptedMessage, answerLink.requestKey), viewsLeft: 0};
+}
+
+export function parseReadableLink(link, host) {
+    const answerLink = parseAnswerLink(link, host);
+    if (answerLink) {
+        return {origin: answerLink.origin};
+    }
+
+    return {origin: parseSecretLink(link, host || ProtocolConstants.defaultHost).origin};
+}
+
+export async function revealSecret({host, link, fetchImpl, client, retryDelayMs = requestRetryDelayMs}) {
+    const answerLink = parseAnswerLink(link, host);
+    if (answerLink) {
+        return readAnswer({answerLink, fetchImpl, client, retryDelayMs});
+    }
+
     const parsedLink = parseSecretLink(link, host || ProtocolConstants.defaultHost);
     const hashedKey = await hashSecretKey(parsedLink.randomKey);
-    const data = await postJson({
+    const data = await postJsonWithExplicitRetry({
         origin: parsedLink.origin,
         path: 'get',
         payload: {
@@ -435,7 +561,8 @@ export async function revealSecret({host, link, fetchImpl}) {
             hashedKey,
         },
         fetchImpl,
-    });
+        client,
+    }, {tries: answerReadTries, retryDelayMs});
 
     if (data.status === 'wrong key') {
         throw new Error('This link requires a passphrase, which v0 does not support.');
@@ -452,6 +579,150 @@ export async function revealSecret({host, link, fetchImpl}) {
     const secret = await decryptSecretMessage(data.cryptedMessage, parsedLink.randomKey);
     // Older backends omit viewsLeft; treat that as the consumed one-time case.
     return {secret, viewsLeft: typeof data.viewsLeft === 'number' ? data.viewsLeft : 0};
+}
+
+function parseRequestNote(note) {
+    const trimmed = String(note ?? '').trim();
+    if (trimmed.length > maxRequestNoteLength) {
+        throw new Error(`Note is too long: maximum is ${maxRequestNoteLength} characters.`);
+    }
+
+    return trimmed;
+}
+
+export async function createSecretRequest({host, note, expiresInSeconds = defaultExpiresInSeconds, fetchImpl, client, now = Date.now()}) {
+    const origin = normalizeOrigin(host || ProtocolConstants.defaultHost);
+    if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > maxRequestExpiresInSeconds) {
+        throw new Error('Invalid request duration: use 1 second to 7 days.');
+    }
+    const trimmedNote = parseRequestNote(note);
+
+    for (let attempt = 0; attempt < requestCreateAttempts; attempt++) {
+        const keys = await createRequestKeys(expiresInSeconds, now);
+        const data = await postJsonWithExplicitRetry({
+            origin,
+            path: 'request',
+            payload: {
+                id: keys.id,
+                readTokenHash: keys.readTokenHash,
+                answerTokenHash: keys.answerTokenHash,
+                duration: expiresInSeconds,
+                expiry: keys.requestKey.slice(-2),
+                ...(trimmedNote && {note: await encryptRequestNote(trimmedNote, keys.requestKey)}),
+            },
+            fetchImpl,
+            client,
+        }, {tries: 2, retryDelayMs: requestRetryDelayMs});
+
+        if (data.status === 'ok') {
+            return {
+                origin,
+                id: keys.id,
+                requestKey: keys.requestKey,
+                requesterKey: keys.requesterKey,
+                readToken: keys.readToken,
+                requestLink: buildRequestLink(origin, keys.requestKey),
+                answerLink: `${origin}/v/#${answerPrefix}${keys.requestKey}${keys.requesterKey}${keys.id}`,
+                expiresAt: now + expiresInSeconds * 1000,
+            };
+        }
+        if (data.status === 'clock') {
+            throw new Error('Your computer clock seems off. Fix it and try again.');
+        }
+        if (data.status !== 'exists') {
+            break;
+        }
+    }
+
+    throw new Error('Failed to create request');
+}
+
+export async function getRequestStatus({origin, id, fetchImpl, client, signal}) {
+    const data = await postJson({origin, path: 'secretStatus', payload: {ids: [id]}, fetchImpl, client, signal});
+    if (data.secrets?.[id] === true) {
+        return 'answered';
+    }
+    if (!Array.isArray(data.pending) || data.pending.includes(id)) {
+        return 'waiting';
+    }
+
+    return 'gone';
+}
+
+export async function cancelSecretRequest({origin, id, readToken, fetchImpl, client, signal}) {
+    const data = await postJson({origin, path: 'request', payload: {id, cancel: readToken}, fetchImpl, client, signal});
+    return data.status;
+}
+
+function codedError(code, message) {
+    return Object.assign(new Error(message), {code});
+}
+
+const abortedError = () => codedError('ABORTED', 'Stopped waiting.');
+
+export function abortableSleep(ms, signal) {
+    return new Promise((resolveSleep) => {
+        if (signal?.aborted) {
+            resolveSleep();
+            return;
+        }
+        const onAbort = () => {
+            clearTimeout(timer);
+            resolveSleep();
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolveSleep();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, {once: true});
+    });
+}
+
+function waitStepFor(elapsedMs) {
+    if (elapsedMs < tenMinutesMs) {
+        return waitStepMs;
+    }
+
+    return elapsedMs < oneHourMs ? waitStepAfterTenMinutesMs : waitStepAfterHourMs;
+}
+
+export async function waitForAnswer({request, fetchImpl, client, sleep = abortableSleep, now = Date.now, signal, onStatusError, retryDelayMs}) {
+    const startedAt = now();
+
+    for (;;) {
+        if (signal?.aborted) {
+            throw abortedError();
+        }
+        await sleep(waitStepFor(now() - startedAt), signal);
+        if (signal?.aborted) {
+            throw abortedError();
+        }
+
+        let status = null;
+        try {
+            status = await getRequestStatus({origin: request.origin, id: request.id, fetchImpl, client, signal});
+        } catch (error) {
+            if (signal?.aborted) {
+                throw abortedError();
+            }
+            onStatusError?.(error);
+        }
+
+        if (status === 'answered') {
+            try {
+                const {secret} = await readAnswer({answerLink: request, fetchImpl, client, retryDelayMs});
+                return {secret};
+            } catch (error) {
+                throw codedError('ANSWER_UNREADABLE', `The answer arrived but could not be read (${error.message}). It cannot be recovered; ask for it again with a new request.`);
+            }
+        }
+        if (status === 'gone') {
+            throw codedError('REQUEST_GONE', 'The request expired or was cancelled before an answer arrived.');
+        }
+        if (now() >= request.expiresAt) {
+            throw codedError('REQUEST_EXPIRED', 'The request expired without an answer.');
+        }
+    }
 }
 
 function parseSendArgs(args) {
@@ -495,6 +766,53 @@ function parseSendFileArgs(args) {
                 type: 'string',
             },
             passphrase: {
+                type: 'string',
+            },
+        },
+    });
+}
+
+function parseRequestArgs(args) {
+    return parseArgs({
+        args,
+        allowPositionals: true,
+        options: {
+            help: {
+                type: 'boolean',
+                short: 'h',
+            },
+            host: {
+                type: 'string',
+            },
+            note: {
+                type: 'string',
+            },
+            'expires-in': {
+                type: 'string',
+            },
+            wait: {
+                type: 'boolean',
+            },
+        },
+    });
+}
+
+function parseMcpArgs(args) {
+    return parseArgs({
+        args,
+        allowPositionals: true,
+        options: {
+            help: {
+                type: 'boolean',
+                short: 'h',
+            },
+            host: {
+                type: 'string',
+            },
+            'return-plaintext': {
+                type: 'boolean',
+            },
+            'out-dir': {
                 type: 'string',
             },
         },
@@ -666,6 +984,7 @@ export async function run(argv = process.argv.slice(2), io = {}) {
                 host: values.host,
                 link: positionals[0],
                 fetchImpl,
+                retryDelayMs: io.retryDelayMs,
             });
             write(stdout, `${secret}\n`);
             write(stderr, formatViewsLeft(viewsLeft, 'view'));
@@ -674,6 +993,119 @@ export async function run(argv = process.argv.slice(2), io = {}) {
             write(stderr, `${error.message}\n`);
             return 1;
         }
+    }
+
+    if (command === 'request') {
+        const parsed = parseCommandArgs(parseRequestArgs, rest, stderr);
+        if (!parsed) {
+            return 1;
+        }
+        const {values, positionals} = parsed;
+        if (values.help) {
+            write(stdout, getHelpText());
+            return 0;
+        }
+        if (positionals.length > 0) {
+            write(stderr, 'request takes no positional arguments.\n');
+            return 1;
+        }
+
+        let request;
+        try {
+            const expiresInSeconds = parseExpiresIn(values['expires-in'], maxRequestExpiresInSeconds, '7d');
+            request = await createSecretRequest({
+                host: values.host,
+                note: values.note,
+                expiresInSeconds,
+                fetchImpl,
+                now: io.now?.(),
+            });
+        } catch (error) {
+            write(stderr, `${error.message}\n`);
+            return 1;
+        }
+
+        if (!values.wait) {
+            write(stderr, 'Request link — send it to the person who has the secret:\n');
+            write(stdout, `${request.requestLink}\n`);
+            write(stderr, 'Private answer link — keep it to yourself; "1time read <this link>" reads the answer once:\n');
+            write(stdout, `${request.answerLink}\n`);
+            return 0;
+        }
+
+        write(stderr, `Request link — send it to the person who has the secret:\n${request.requestLink}\n`);
+        write(stderr, `Waiting for the answer (until ${new Date(request.expiresAt).toISOString()}). Press Ctrl-C to cancel.\n`);
+        try {
+            const {secret} = await waitForAnswer({
+                request,
+                fetchImpl,
+                sleep: io.sleep,
+                now: io.now,
+                signal: io.signal,
+                retryDelayMs: io.retryDelayMs,
+            });
+            write(stdout, `${secret}\n`);
+            return 0;
+        } catch (error) {
+            if (error.code !== 'ABORTED') {
+                write(stderr, `${error.message}\n`);
+                return 1;
+            }
+        }
+
+        let cancelStatus;
+        try {
+            cancelStatus = await cancelSecretRequest({
+                origin: request.origin,
+                id: request.id,
+                readToken: request.readToken,
+                fetchImpl,
+                signal: AbortSignal.timeout(cancelTimeoutMs),
+            });
+        } catch {
+            cancelStatus = null;
+        }
+        write(stderr, cancelStatus === 'ok' ? 'Cancelled. The request link no longer works.\n' : 'Stopped waiting.\n');
+        return 130;
+    }
+
+    if (command === 'mcp') {
+        const parsed = parseCommandArgs(parseMcpArgs, rest, stderr);
+        if (!parsed) {
+            return 1;
+        }
+        const {values, positionals} = parsed;
+        if (values.help) {
+            write(stdout, getHelpText());
+            return 0;
+        }
+        if (positionals.length > 0) {
+            write(stderr, 'mcp takes no positional arguments.\n');
+            return 1;
+        }
+
+        let origin;
+        try {
+            origin = normalizeOrigin(values.host || ProtocolConstants.defaultHost);
+        } catch (error) {
+            write(stderr, `${error.message}\n`);
+            return 1;
+        }
+
+        const {runMcpServer} = await import('./mcp.mjs');
+        await runMcpServer({
+            stdin,
+            stdout,
+            stderr,
+            host: origin,
+            returnPlaintext: Boolean(values['return-plaintext']),
+            outDir: values['out-dir'],
+            fetchImpl,
+            sleep: io.sleep,
+            now: io.now,
+            retryDelayMs: io.retryDelayMs,
+        });
+        return 0;
     }
 
     if (command === 'read-file') {

@@ -136,6 +136,29 @@ Examples:
 1time read --host http://127.0.0.1:8080 'http://127.0.0.1:8080/v/#...'
 ```
 
+`read` also opens a private answer link from `1time request` (`https://1time.io/v/#r....`, `#r....` or `r....`). An answer can be read once.
+
+### `1time request`
+
+Ask someone else for a secret. You get a request link to send them; they type the secret into it, and only you can read it, once.
+
+Without `--wait`, stdout has two lines: the request link, then your private answer link. Read the answer later with `1time read`:
+
+```bash
+1time request --note "Stripe test key" --expires-in 2d
+1time read 'https://1time.io/v/#r....'
+```
+
+With `--wait`, the command stays open and prints only the answer on stdout, so it fits in a script. The request link goes to stderr:
+
+```bash
+KEY=$(1time request --wait --note "Stripe test key")
+```
+
+Exit codes: `0` answer printed, `1` the request expired or failed, `130` interrupted. On Ctrl-C the request is cancelled and its link stops working.
+
+The wait checks every 30 seconds at first and less often later, and stops when the request expires.
+
 ### `1time send-file <path>`
 
 Create an encrypted one-time file link.
@@ -182,13 +205,43 @@ Examples:
 1time read-file --out ./downloads/secret.pdf 'https://1time.io/f/#...'
 ```
 
+## MCP server
+
+`1time mcp` starts a Model Context Protocol server on stdio, so an AI assistant can send secrets, ask people for secrets and read one-time links. It has no dependencies and writes only protocol messages to stdout.
+
+Tools:
+
+- `send_secret`: create a one-time link for a secret.
+- `request_secret`: create a request link and get a `request_id`.
+- `collect_answer`: wait for the answer to a request and read it once.
+- `read_secret`: read a one-time link or a private answer link from the server's host.
+
+By default a received secret is saved to an owner-only local file, and only the file path is returned. The model does not see the secret. Use `--return-plaintext` to return the secret text to the model instead. Use `--out-dir <dir>` to choose the folder for the files; the default is a new folder in the system temp directory. Use `--host <host-or-origin>` to pick the host; the server reads links from that host only.
+
+Open requests live in the server's memory. If the server restarts, their answers cannot be collected. The server asks about one request at most every 30 seconds. File permissions are not enforced on Windows.
+
+```json
+{
+  "mcpServers": {
+    "1time": {
+      "command": "npx",
+      "args": ["-y", "@1time/cli", "mcp"]
+    }
+  }
+}
+```
+
 ## Command Reference
 
 - `--host <host-or-origin>`
 - `--expires-in <duration>` for `send` and `send-file`; supports `h` and `d`, for example `23h`, `2d`, or `2d23h`; default is `1d`; maximum is `30d`
+- `--note <text>` for `request`; a message for the person answering, at most 80 characters
+- `--wait` for `request`; wait for the answer and print only it on `stdout`
+- `--expires-in <duration>` for `request` uses the same format; default is `1d`; maximum is `7d`
 - `--views <N>` for `send` and `send-file`; how many times the link can be opened (downloads for files) before it self-destructs; default is `1`; maximum is `10`
 - `--passphrase <passphrase>` for `send-file` and `read-file`
 - `--out <path>` for `read-file`
+- `--return-plaintext` and `--out-dir <dir>` for `mcp`
 - `-h`, `--help`
 
 ## Host Rules
@@ -204,6 +257,8 @@ Examples:
 - `1time send 'secret'` is supported for convenience, but it is insecure because command-line arguments can leak through shell history and process listings.
 - `1time read <link>` also places the full secret link in command history and process listings. In this protocol, the URL fragment contains the decryption material.
 - `send-file` and `read-file` support optional passphrases via `--passphrase` or `1TIME_PASSPHRASE`.
+- Without `--wait`, the private answer link from `1time request` is the only way to read the answer. Keep it to yourself.
+- With `--wait`, the keys exist only in the running process. If it is stopped, the answer cannot be read and the person must be asked again.
 - `--expires-in` and `--views` are validated locally before the CLI sends the secret or file.
 
 ## Current Limitations

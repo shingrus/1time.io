@@ -1,6 +1,6 @@
 {
   "name": "@1time/cli",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Command-line client for end-to-end encrypted one-time secret sharing on 1time.io",
   "type": "module",
   "bin": {
@@ -37,12 +37,14 @@
     "README.md",
     "index.mjs",
     "lib.mjs",
-    "protocol.mjs"
+    "mcp.mjs",
+    "protocol.mjs",
+    "requestProtocol.mjs"
   ],
   "scripts": {
     "sync:protocol": "node ./scripts/sync-protocol.mjs",
     "pretest": "npm run sync:protocol",
-    "test": "node --test ./lib.test.mjs",
+    "test": "node --test ./lib.test.mjs ./mcp.test.mjs",
     "prepack": "npm run sync:protocol",
     "pack:dry": "npm pack --dry-run"
   }

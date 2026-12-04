@@ -6,7 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 
-import {createSecretLink, revealSecret, run} from './lib.mjs';
+import {cancelSecretRequest, createSecretLink, createSecretRequest, getRequestStatus, revealSecret, run, waitForAnswer} from './lib.mjs';
+import {hashReadToken, hashSecretKey} from './protocol.mjs';
+import {decryptRequestNote, deriveRequestAuth, encryptRequestAnswer, parseRequestLink} from './requestProtocol.mjs';
 const chunkBytes = 4 * 1024 * 1024;
 
 // v3 saves upload SHA-256(readToken); reads still send the token itself. These
@@ -1171,4 +1173,647 @@ test('send-file fails on an error body or a finished upload without an id', asyn
         assert.equal(calls, 1, JSON.stringify(body));
         assert.match(stderr.getOutput(), /Failed to create file link/);
     }
+});
+
+const requestHost = '1time.example';
+const answerLinkPattern = /^https:\/\/1time\.example\/v\/#r\.([A-Za-z0-9_-]{65})$/;
+
+function jsonResponse(body, status = 200) {
+    return new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+}
+
+function createRequestServer({omitPending = false, statusFaults = []} = {}) {
+    const state = {created: null, cryptedMessage: null, gone: false, cancelBody: null, calls: [], faults: [...statusFaults]};
+    const server = {
+        state,
+        calls: state.calls,
+        paths: (path) => state.calls.filter((call) => call.path === path),
+        answer: async (requestLink, text) => {
+            const {requestKey} = parseRequestLink(requestLink);
+            const {id, answerToken} = await deriveRequestAuth(requestKey);
+            assert.equal(id, state.created.id);
+            assert.equal(state.created.answerTokenHash, await hashReadToken(answerToken));
+            state.cryptedMessage = await encryptRequestAnswer(text, requestKey);
+        },
+        fetchImpl: async (url, options) => {
+            const path = new URL(url).pathname;
+            const body = JSON.parse(options.body);
+            state.calls.push({url, path, body, headers: options.headers, signal: options.signal});
+            if (path === '/api/request') {
+                if (body.cancel) {
+                    state.cancelBody = body;
+                    return jsonResponse({status: 'ok', newId: '0'});
+                }
+                state.created = body;
+                return jsonResponse({status: 'ok', newId: body.id});
+            }
+            if (path === '/api/secretStatus') {
+                const fault = state.faults.shift();
+                if (fault === 'throw') {
+                    throw new Error('network down');
+                }
+                if (fault) {
+                    return jsonResponse({status: 'error'}, fault);
+                }
+                const [id] = body.ids;
+                if (state.cryptedMessage) {
+                    return jsonResponse({status: 'ok', secrets: {[id]: true}, ...(!omitPending && {pending: []})});
+                }
+                if (omitPending) {
+                    return jsonResponse({status: 'ok', secrets: {}});
+                }
+                return jsonResponse({status: 'ok', secrets: {}, pending: state.gone ? [] : [id]});
+            }
+            if (path === '/api/get') {
+                assert.equal(body.id, state.created.id);
+                if (await hashReadToken(body.hashedKey) !== state.created.readTokenHash) {
+                    return jsonResponse({status: 'wrong key'});
+                }
+                return jsonResponse({status: 'ok', cryptedMessage: state.cryptedMessage});
+            }
+            throw new Error(`unexpected path ${path}`);
+        },
+    };
+    return server;
+}
+
+function createClock() {
+    const clock = {value: Date.now(), sleeps: []};
+    clock.now = () => clock.value;
+    clock.sleep = async (ms) => {
+        clock.sleeps.push(ms);
+        clock.value += ms;
+        await clock.onSleep?.(clock.sleeps.length);
+    };
+    return clock;
+}
+
+async function runRequest(args, server, extraIo = {}) {
+    const stdout = createWritableCapture();
+    const stderr = createWritableCapture();
+    const exitCode = await run(['request', '--host', requestHost, ...args], {
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        fetchImpl: server.fetchImpl,
+        retryDelayMs: 0,
+        ...extraIo,
+    });
+    return {exitCode, stdout: stdout.getOutput(), stderr: stderr.getOutput()};
+}
+
+test('request without --wait prints the request link and the private answer link', async () => {
+    const server = createRequestServer();
+    const {exitCode, stdout, stderr} = await runRequest([], server);
+
+    assert.equal(exitCode, 0);
+    const lines = stdout.split('\n');
+    assert.equal(lines.length, 3);
+    assert.equal(lines[2], '');
+    const [requestLink, answerLink] = lines;
+    const {requestKey} = parseRequestLink(requestLink);
+    const posted = server.state.created;
+    assert.equal(requestLink, `https://${requestHost}/r/#${requestKey}`);
+    assert.equal(posted.id.length, 23);
+    assert.match(posted.readTokenHash, /^[0-9a-f]{64}$/);
+    assert.match(posted.answerTokenHash, /^[0-9a-f]{64}$/);
+    assert.equal(posted.expiry, requestKey.slice(-2));
+    assert.equal(posted.duration, 86400);
+    assert.equal('note' in posted, false);
+    const match = answerLinkPattern.exec(answerLink);
+    assert.ok(match);
+    assert.equal(match[1].slice(0, 22), requestKey);
+    assert.equal(match[1].slice(-23), posted.id);
+    assert.ok(stderr.includes('Request link'));
+    assert.equal(stderr.includes('/v/#r.'), false);
+    assert.ok(stderr.includes('"1time read <this link>"'));
+    const call = server.calls[0];
+    assert.equal(new URL(call.url).searchParams.get('src'), 'cli');
+    assert.match(call.headers['User-Agent'], /^1time-cli\/\d/);
+});
+
+test('request --note is encrypted with the note key and --expires-in sets the duration', async () => {
+    const server = createRequestServer();
+    const {exitCode, stdout} = await runRequest(['--note', '  Stripe test key  ', '--expires-in', '2d3h'], server);
+
+    assert.equal(exitCode, 0);
+    const {requestKey} = parseRequestLink(stdout.split('\n')[0]);
+    assert.equal(server.state.created.duration, 2 * 86400 + 3 * 3600);
+    assert.equal(await decryptRequestNote(server.state.created.note, requestKey), 'Stripe test key');
+});
+
+test('request retries with fresh keys on exists and gives up after three attempts', async () => {
+    const ids = [];
+    const existsThenOk = async (_url, options) => {
+        const body = JSON.parse(options.body);
+        ids.push(body.id);
+        return jsonResponse(ids.length < 2 ? {status: 'exists', newId: '0'} : {status: 'ok', newId: body.id});
+    };
+    const first = await runRequest([], {fetchImpl: existsThenOk});
+    assert.equal(first.exitCode, 0);
+    assert.equal(ids.length, 2);
+    assert.notEqual(ids[0], ids[1]);
+
+    let calls = 0;
+    const alwaysExists = async () => {
+        calls++;
+        return jsonResponse({status: 'exists', newId: '0'});
+    };
+    const second = await runRequest([], {fetchImpl: alwaysExists});
+    assert.equal(second.exitCode, 1);
+    assert.equal(calls, 3);
+    assert.equal(second.stderr, 'Failed to create request\n');
+    assert.equal(second.stdout, '');
+});
+
+test('request reports a clock problem and other failures', async () => {
+    const clock = await runRequest([], {fetchImpl: async () => jsonResponse({status: 'clock', newId: '0'})});
+    assert.equal(clock.exitCode, 1);
+    assert.equal(clock.stderr, 'Your computer clock seems off. Fix it and try again.\n');
+
+    const failed = await runRequest([], {fetchImpl: async () => jsonResponse({status: 'error', newId: '0'})});
+    assert.equal(failed.exitCode, 1);
+    assert.equal(failed.stderr, 'Failed to create request\n');
+});
+
+test('request retries once on 503 retry and not on a bare 503', async () => {
+    let calls = 0;
+    const retryOnce = async (_url, options) => {
+        calls++;
+        if (calls === 1) {
+            return jsonResponse({status: 'retry'}, 503);
+        }
+        return jsonResponse({status: 'ok', newId: JSON.parse(options.body).id});
+    };
+    assert.equal((await runRequest([], {fetchImpl: retryOnce})).exitCode, 0);
+    assert.equal(calls, 2);
+
+    let bareCalls = 0;
+    const bare = await runRequest([], {fetchImpl: async () => {
+        bareCalls++;
+        return new Response('', {status: 503});
+    }});
+    assert.equal(bare.exitCode, 1);
+    assert.equal(bareCalls, 1);
+});
+
+test('request validates note, duration and positionals before any fetch', async () => {
+    let calls = 0;
+    const server = {fetchImpl: async () => {
+        calls++;
+        return jsonResponse({status: 'ok'});
+    }};
+
+    const longNote = await runRequest(['--note', 'a'.repeat(81)], server);
+    assert.equal(longNote.exitCode, 1);
+    assert.equal(longNote.stderr, 'Note is too long: maximum is 80 characters.\n');
+
+    const longDuration = await runRequest(['--expires-in', '8d'], server);
+    assert.equal(longDuration.exitCode, 1);
+    assert.ok(longDuration.stderr.includes('maximum is 7d'));
+
+    const positional = await runRequest(['something'], server);
+    assert.equal(positional.exitCode, 1);
+    assert.equal(positional.stderr, 'request takes no positional arguments.\n');
+
+    assert.equal(calls, 0);
+    assert.equal((await runRequest(['--note', 'a'.repeat(80), '--expires-in', '7d'], createRequestServer())).exitCode, 0);
+});
+
+test('request --wait prints only the secret on stdout and never the answer link', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    clock.onSleep = async (count) => {
+        if (count === 2) {
+            await server.answer(`https://${requestHost}/r/#${requestKeyFromStderr}`, 'the secret');
+        }
+    };
+    let requestKeyFromStderr = '';
+    const stderr = createWritableCapture();
+    const stdout = createWritableCapture();
+    const originalWrite = stderr.stream.write;
+    stderr.stream.write = (chunk) => {
+        originalWrite(chunk);
+        requestKeyFromStderr = /\/r\/#([A-Za-z0-9_-]{22})/.exec(stderr.getOutput())?.[1] ?? '';
+    };
+
+    const exitCode = await run(['request', '--host', requestHost, '--wait'], {
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        fetchImpl: server.fetchImpl,
+        sleep: clock.sleep,
+        now: clock.now,
+        retryDelayMs: 0,
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(stdout.getOutput(), 'the secret\n');
+    assert.ok(stderr.getOutput().startsWith(`Request link — send it to the person who has the secret:\nhttps://${requestHost}/r/#`));
+    assert.ok(stderr.getOutput().includes('Press Ctrl-C to cancel.'));
+    for (const output of [stdout.getOutput(), stderr.getOutput()]) {
+        assert.equal(output.includes('/v/#r.'), false);
+        assert.equal(output.includes('Private answer link'), false);
+    }
+    assert.deepEqual(clock.sleeps, [30000, 30000]);
+    const [getCall] = server.paths('/api/get');
+    assert.equal(new URL(getCall.url).searchParams.get('r'), '1');
+    assert.equal(new URL(getCall.url).searchParams.get('src'), 'cli');
+    assert.equal(await hashReadToken(getCall.body.hashedKey), server.state.created.readTokenHash);
+    assert.equal(server.paths('/api/get').length, 1);
+});
+
+test('request --wait slows its polling after 10 minutes and after 1 hour', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    let requestLink = '';
+    const stderr = createWritableCapture();
+    clock.onSleep = async (count) => {
+        if (count === 80) {
+            requestLink = /(https:\/\/\S+\/r\/#\S+)/.exec(stderr.getOutput())[1];
+            await server.answer(requestLink, 'late');
+        }
+    };
+    const stdout = createWritableCapture();
+
+    const exitCode = await run(['request', '--host', requestHost, '--wait', '--expires-in', '3h'], {
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        fetchImpl: server.fetchImpl,
+        sleep: clock.sleep,
+        now: clock.now,
+        retryDelayMs: 0,
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(stdout.getOutput(), 'late\n');
+    assert.ok(clock.sleeps.every((ms) => ms >= 30000));
+    assert.equal(clock.sleeps[19], 30000);
+    assert.equal(clock.sleeps[20], 60000);
+    assert.equal(clock.sleeps[69], 60000);
+    assert.equal(clock.sleeps[70], 120000);
+    assert.equal(server.paths('/api/secretStatus').length, 80);
+});
+
+test('request --wait ends with the expiry message when nobody answers', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    const {exitCode, stdout, stderr} = await runRequest(['--wait', '--expires-in', '1h'], server, {sleep: clock.sleep, now: clock.now});
+
+    assert.equal(exitCode, 1);
+    assert.equal(stdout, '');
+    assert.ok(stderr.endsWith('The request expired without an answer.\n'));
+    assert.equal(server.paths('/api/get').length, 0);
+    assert.equal(clock.sleeps.length, 70);
+    assert.equal(stderr.includes('/v/#r.'), false);
+});
+
+test('request --wait stops when the server reports the request gone', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    clock.onSleep = () => {
+        server.state.gone = true;
+    };
+    const {exitCode, stdout, stderr} = await runRequest(['--wait'], server, {sleep: clock.sleep, now: clock.now});
+
+    assert.equal(exitCode, 1);
+    assert.equal(stdout, '');
+    assert.ok(stderr.endsWith('The request expired or was cancelled before an answer arrived.\n'));
+    assert.equal(server.paths('/api/get').length, 0);
+});
+
+test('request --wait keeps waiting through status errors and a missing pending field', async () => {
+    const server = createRequestServer({omitPending: true, statusFaults: ['throw', 500]});
+    const clock = createClock();
+    let requestLink = '';
+    const stderr = createWritableCapture();
+    const stdout = createWritableCapture();
+    clock.onSleep = async (count) => {
+        if (count === 4) {
+            requestLink = /(https:\/\/\S+\/r\/#\S+)/.exec(stderr.getOutput())[1];
+            await server.answer(requestLink, 'after errors');
+        }
+    };
+
+    const exitCode = await run(['request', '--host', requestHost, '--wait'], {
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        fetchImpl: server.fetchImpl,
+        sleep: clock.sleep,
+        now: clock.now,
+        retryDelayMs: 0,
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(stdout.getOutput(), 'after errors\n');
+    assert.equal(server.paths('/api/secretStatus').length, 4);
+});
+
+test('request --wait cancels the request when interrupted', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    const controller = new AbortController();
+    clock.onSleep = (count) => {
+        if (count === 2) {
+            controller.abort();
+        }
+    };
+    const {exitCode, stdout, stderr} = await runRequest(['--wait'], server, {sleep: clock.sleep, now: clock.now, signal: controller.signal});
+
+    assert.equal(exitCode, 130);
+    assert.equal(stdout, '');
+    assert.ok(stderr.endsWith('Cancelled. The request link no longer works.\n'));
+    assert.equal(stderr.includes('/v/#r.'), false);
+    const {cancelBody} = server.state;
+    assert.equal(cancelBody.id, server.state.created.id);
+    assert.equal(await hashReadToken(cancelBody.cancel), server.state.created.readTokenHash);
+    assert.equal(server.paths('/api/get').length, 0);
+});
+
+test('request --wait says it stopped when the cancel does not go through', async () => {
+    const server = createRequestServer();
+    const controller = new AbortController();
+    const clock = createClock();
+    clock.onSleep = () => controller.abort();
+    const failingCancel = async (url, options) => {
+        if (JSON.parse(options.body).cancel) {
+            throw new Error('offline');
+        }
+        return server.fetchImpl(url, options);
+    };
+    const {exitCode, stdout, stderr} = await runRequest(['--wait'], {fetchImpl: failingCancel}, {sleep: clock.sleep, now: clock.now, signal: controller.signal});
+
+    assert.equal(exitCode, 130);
+    assert.equal(stdout, '');
+    assert.ok(stderr.endsWith('Stopped waiting.\n'));
+});
+
+test('waitForAnswer throws ABORTED for an already aborted signal and passes the signal to status calls', async () => {
+    const server = createRequestServer();
+    const request = await createSecretRequest({host: requestHost, fetchImpl: server.fetchImpl});
+    const aborted = new AbortController();
+    aborted.abort();
+    await assert.rejects(waitForAnswer({request, fetchImpl: server.fetchImpl, signal: aborted.signal, sleep: async () => {}}), {code: 'ABORTED'});
+
+    const controller = new AbortController();
+    let sleeps = 0;
+    await assert.rejects(waitForAnswer({
+        request,
+        fetchImpl: server.fetchImpl,
+        signal: controller.signal,
+        sleep: async () => {
+            if (++sleeps === 2) {
+                controller.abort();
+            }
+        },
+        now: () => request.expiresAt - 1,
+    }), {code: 'ABORTED'});
+    assert.equal(server.paths('/api/secretStatus')[0].signal, controller.signal);
+});
+
+test('waitForAnswer reports failed status calls', async () => {
+    const server = createRequestServer({statusFaults: ['throw']});
+    const request = await createSecretRequest({host: requestHost, fetchImpl: server.fetchImpl});
+    const errors = [];
+    const controller = new AbortController();
+    let sleeps = 0;
+
+    await assert.rejects(waitForAnswer({
+        request,
+        fetchImpl: server.fetchImpl,
+        signal: controller.signal,
+        onStatusError: (error) => errors.push(error.message),
+        sleep: async () => {
+            if (++sleeps === 3) {
+                controller.abort();
+            }
+        },
+        now: () => request.expiresAt - 1,
+    }), {code: 'ABORTED'});
+    assert.deepEqual(errors, ['network down']);
+});
+
+test('the default sleep returns early on abort and leaves no timer behind', async () => {
+    const server = createRequestServer();
+    const request = await createSecretRequest({host: requestHost, fetchImpl: server.fetchImpl});
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 5);
+
+    const started = Date.now();
+    await assert.rejects(waitForAnswer({request, fetchImpl: server.fetchImpl, signal: controller.signal}), {code: 'ABORTED'});
+    assert.ok(Date.now() - started < 1000);
+});
+
+test('getRequestStatus and cancelSecretRequest follow the documented answers', async () => {
+    const respond = (body) => async () => jsonResponse(body);
+    const args = {origin: `https://${requestHost}`, id: 'abc'};
+    assert.equal(await getRequestStatus({...args, fetchImpl: respond({secrets: {abc: true}, pending: []})}), 'answered');
+    assert.equal(await getRequestStatus({...args, fetchImpl: respond({secrets: {}, pending: ['abc']})}), 'waiting');
+    assert.equal(await getRequestStatus({...args, fetchImpl: respond({secrets: {}})}), 'waiting');
+    assert.equal(await getRequestStatus({...args, fetchImpl: respond({secrets: {}, pending: []})}), 'gone');
+    assert.equal(await cancelSecretRequest({...args, readToken: 'tok', fetchImpl: respond({status: 'no message'})}), 'no message');
+});
+
+async function createAnsweredRequest(text = 'the answer') {
+    const server = createRequestServer();
+    const request = await createSecretRequest({host: requestHost, fetchImpl: server.fetchImpl});
+    await server.answer(request.requestLink, text);
+    return {server, request};
+}
+
+test('read accepts the private answer link as a URL, a fragment and a bare token', async () => {
+    const {server, request} = await createAnsweredRequest('read me');
+    const bare = request.answerLink.slice(request.answerLink.indexOf('#') + 1);
+    assert.ok(bare.startsWith('r.'));
+
+    for (const link of [request.answerLink, `#${bare}`, bare]) {
+        const stdout = createWritableCapture();
+        const exitCode = await run(['read', '--host', requestHost, link], {
+            stdout: stdout.stream,
+            stderr: createWritableCapture().stream,
+            fetchImpl: server.fetchImpl,
+        });
+        assert.equal(exitCode, 0);
+        assert.equal(stdout.getOutput(), 'read me\n');
+    }
+
+    const getCalls = server.paths('/api/get');
+    assert.equal(getCalls.length, 3);
+    for (const call of getCalls) {
+        assert.equal(new URL(call.url).searchParams.get('r'), '1');
+        assert.equal(call.body.id, request.id);
+        assert.equal(await hashReadToken(call.body.hashedKey), server.state.created.readTokenHash);
+    }
+    assert.equal(getCalls[0].body.hashedKey, await hashSecretKey(request.requesterKey));
+});
+
+test('read rejects malformed answer links without any request', async () => {
+    const good = (await createSecretRequest({host: requestHost, fetchImpl: createRequestServer().fetchImpl})).answerLink;
+    const body = good.slice(good.indexOf('#r.') + 3);
+    const bad = [
+        `r.${body.slice(0, 64)}`,
+        `r.${body}a`,
+        `r.${body.slice(0, 64)}!`,
+        `#r.${body.slice(0, 64)}`,
+        `https://${requestHost}/v/#r.${body}a`,
+        'r.',
+    ];
+    let calls = 0;
+    const fetchImpl = async () => {
+        calls++;
+        return jsonResponse({status: 'ok'});
+    };
+
+    for (const link of bad) {
+        await assert.rejects(revealSecret({host: requestHost, link, fetchImpl}), {message: 'Invalid answer link'});
+    }
+    assert.equal(calls, 0);
+});
+
+test('read answer reports no message and a damaged link', async () => {
+    const {request} = await createAnsweredRequest();
+    const withStatus = (status) => async () => jsonResponse({status});
+
+    await assert.rejects(
+        revealSecret({link: request.answerLink, fetchImpl: withStatus('no message')}),
+        {message: 'No answer to read: it was already read, has not arrived yet, or the request expired.'},
+    );
+    await assert.rejects(
+        revealSecret({link: request.answerLink, fetchImpl: withStatus('wrong key')}),
+        {message: 'This answer link is damaged.'},
+    );
+});
+
+test('read answer retries only on an explicit 503 retry', async () => {
+    const {server, request} = await createAnsweredRequest('after retry');
+    let calls = 0;
+    const retryOnce = async (url, options) => {
+        calls++;
+        return calls === 1 ? jsonResponse({status: 'retry'}, 503) : server.fetchImpl(url, options);
+    };
+    const result = await revealSecret({link: request.answerLink, fetchImpl: retryOnce, retryDelayMs: 0});
+    assert.equal(result.secret, 'after retry');
+    assert.equal(calls, 2);
+
+    let bareCalls = 0;
+    await assert.rejects(revealSecret({
+        link: request.answerLink,
+        retryDelayMs: 0,
+        fetchImpl: async () => {
+            bareCalls++;
+            return new Response('', {status: 503});
+        },
+    }), {message: 'Request failed with status 503'});
+    assert.equal(bareCalls, 1);
+
+    let networkCalls = 0;
+    await assert.rejects(revealSecret({
+        link: request.answerLink,
+        retryDelayMs: 0,
+        fetchImpl: async () => {
+            networkCalls++;
+            throw new Error('offline');
+        },
+    }), {message: 'offline'});
+    assert.equal(networkCalls, 1);
+
+    let alwaysRetryCalls = 0;
+    await assert.rejects(revealSecret({
+        link: request.answerLink,
+        retryDelayMs: 0,
+        fetchImpl: async () => {
+            alwaysRetryCalls++;
+            return jsonResponse({status: 'retry'}, 503);
+        },
+    }), (error) => error.status === 503 && error.body.status === 'retry');
+    assert.equal(alwaysRetryCalls, 3);
+});
+
+test('the client option sets src and User-Agent on request calls', async () => {
+    const server = createRequestServer();
+    const client = {source: 'mcp', userAgent: 'x/1'};
+    const request = await createSecretRequest({host: requestHost, fetchImpl: server.fetchImpl, client});
+    await server.answer(request.requestLink, 'hi');
+    await getRequestStatus({origin: request.origin, id: request.id, fetchImpl: server.fetchImpl, client});
+    await revealSecret({link: request.answerLink, fetchImpl: server.fetchImpl, client});
+    await cancelSecretRequest({origin: request.origin, id: request.id, readToken: request.readToken, fetchImpl: server.fetchImpl, client});
+
+    assert.equal(server.calls.length, 4);
+    for (const call of server.calls) {
+        assert.equal(new URL(call.url).searchParams.get('src'), 'mcp');
+        assert.equal(call.headers['User-Agent'], 'x/1');
+    }
+});
+
+test('createSecretRequest returns the links, keys and expiry', async () => {
+    const server = createRequestServer();
+    const request = await createSecretRequest({host: requestHost, note: 'hello', expiresInSeconds: 3600, fetchImpl: server.fetchImpl, now: 1_000_000});
+
+    assert.equal(request.origin, `https://${requestHost}`);
+    assert.equal(request.expiresAt, 1_000_000 + 3600 * 1000);
+    assert.equal(request.requestLink, `https://${requestHost}/r/#${request.requestKey}`);
+    assert.equal(request.answerLink, `https://${requestHost}/v/#r.${request.requestKey}${request.requesterKey}${request.id}`);
+    assert.equal(request.readToken, await hashSecretKey(request.requesterKey));
+    assert.equal(server.state.created.duration, 3600);
+});
+
+test('cli protocol copies are byte-identical to the frontend sources', async () => {
+    for (const file of ['protocol.mjs', 'requestProtocol.mjs']) {
+        const synced = await readFile(new URL(`./${file}`, import.meta.url));
+        const source = await readFile(new URL(`../frontend/src/lib/${file}`, import.meta.url));
+        assert.ok(synced.equals(source), `${file} drifted from frontend/src/lib/${file}; run npm run sync:protocol`);
+    }
+});
+
+test('synced request protocol matches the section 9 vectors of the agent spec', async () => {
+    const {id, answerToken} = await deriveRequestAuth('K7bQ2mXp9vRt4nLw8zYcFM');
+    assert.equal(id, 'MtxwP6-02-Co0y_jndcqfwo');
+    assert.equal(answerToken, '102b1be909f7e99646ea454b7e8bd0fb8939b0e437060fb926ed9622f2b4febb');
+    assert.equal(await hashReadToken(answerToken), 'eb0a05e18675e22822169c92a6aff135fc16bd3e7266573dba483c364ef2f298');
+    const readToken = await hashSecretKey('Zp3xVn8QwLr5TcYb2MkD');
+    assert.equal(readToken, '4d2c8d0003da635eeff3e7e3294c0cb0a0e35aa97303f02245c52de005aa7d22');
+    assert.equal(await hashReadToken(readToken), '57433359823d4e40cc260882a14a9e40a793c1a5f07c76b7b9b96a2748ad6d78');
+});
+
+test('request --wait explains an unreadable answer', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    const stderrCapture = createWritableCapture();
+    const stdout = createWritableCapture();
+    clock.onSleep = async () => {
+        const requestLink = /(https:\/\/\S+\/r\/#\S+)/.exec(stderrCapture.getOutput())[1];
+        await server.answer(requestLink, 'lost');
+    };
+    const failingGet = async (url, options) => {
+        if (new URL(url).pathname === '/api/get') {
+            return new Response('', {status: 503});
+        }
+        return server.fetchImpl(url, options);
+    };
+
+    const exitCode = await run(['request', '--host', requestHost, '--wait'], {
+        stdout: stdout.stream,
+        stderr: stderrCapture.stream,
+        fetchImpl: failingGet,
+        sleep: clock.sleep,
+        now: clock.now,
+        retryDelayMs: 0,
+    });
+
+    assert.equal(exitCode, 1);
+    assert.equal(stdout.getOutput(), '');
+    assert.ok(stderrCapture.getOutput().includes('The answer arrived but could not be read (Request failed with status 503). It cannot be recovered; ask for it again with a new request.\n'));
+});
+
+test('createSecretRequest rejects an invalid duration before any fetch', async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+        calls++;
+        return jsonResponse({status: 'ok'});
+    };
+    for (const expiresInSeconds of [0, -5, 1.5, NaN, 7 * 86400 + 1, '3600']) {
+        await assert.rejects(
+            createSecretRequest({host: requestHost, expiresInSeconds, fetchImpl}),
+            {message: 'Invalid request duration: use 1 second to 7 days.'},
+        );
+    }
+    assert.equal(calls, 0);
 });

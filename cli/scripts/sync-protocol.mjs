@@ -4,7 +4,8 @@ import {fileURLToPath} from 'node:url';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const cliDir = resolve(scriptDir, '..');
-const sourcePath = resolve(cliDir, '../frontend/src/lib/protocol.mjs');
-const targetPath = resolve(cliDir, 'protocol.mjs');
+const syncedFiles = ['protocol.mjs', 'requestProtocol.mjs'];
 
-await copyFile(sourcePath, targetPath);
+for (const file of syncedFiles) {
+    await copyFile(resolve(cliDir, '../frontend/src/lib', file), resolve(cliDir, file));
+}
