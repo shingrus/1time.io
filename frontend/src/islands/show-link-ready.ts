@@ -1,5 +1,5 @@
 import {Constants, copyTextToClipboard, formatRemaining} from '../lib/util.js';
-import {parseSecretLink} from '../lib/protocol.mjs';
+import {deriveShortLink, parseSecretLink} from '../lib/protocol.mjs';
 import {isSelfHosted} from '../lib/siteConfig.js';
 
 export const loadStyles = async (id: string, importer: () => Promise<{default: string}>) => {
@@ -63,15 +63,19 @@ export async function showLinkReady(
         if (footerSeparator) footerSeparator.hidden = referenceWrap.hidden;
     };
 
-    let secretId = '';
-    try {
-        ({id: secretId} = parseSecretLink(link));
-    } catch {
-        // A reference is optional; the link still works.
-    }
+    const secretIdReady = (async () => {
+        try {
+            const parsed = parseSecretLink(link);
+            return parsed.format === 'short' ? (await deriveShortLink(parsed.token)).id : parsed.id;
+        } catch {
+            // A reference is optional; the link still works.
+            return '';
+        }
+    })();
 
     void (async () => {
         try {
+            const secretId = await secretIdReady;
             if (!secretId) return;
             const {nameForId} = await import('../lib/secretName.js');
             const name = nameForId(secretId);
@@ -89,6 +93,7 @@ export async function showLinkReady(
     if (teamsLink && isDesktop && !text.share && !isSelfHosted()) {
         void (async () => {
             try {
+                const secretId = await secretIdReady;
                 const {loadSecrets} = await import('../lib/mySecrets.js');
                 if (!loadSecrets().some((entry) => entry.id !== secretId)) return;
                 teamsLink.hidden = false;

@@ -12,6 +12,16 @@ export const ProtocolConstants = {
     saveSchemeVersion: 3,
 };
 
+export const shortHkdfSalt = 'onetimelink:v4';
+export const shortSaveSchemeVersion = 4;
+const shortKeyLen = 22;
+const shortTokenLen = 24;
+const shortLinkWindowDays = 33;
+
+const dayMs = 86400000;
+const expiryDays = 3968;
+const expiryLowBase = 62;
+
 const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -104,21 +114,21 @@ async function deriveHkdfBaseKey(fullSecretKey) {
     );
 }
 
-function getHkdfParams(info) {
+function getHkdfParams(info, salt = ProtocolConstants.hkdfSalt) {
     return {
         name: 'HKDF',
         hash: 'SHA-256',
-        salt: textEncoder.encode(ProtocolConstants.hkdfSalt),
+        salt: textEncoder.encode(salt),
         info: textEncoder.encode(info),
     };
 }
 
-async function deriveSecretKey(fullSecretKey) {
+async function deriveSecretKey(fullSecretKey, salt) {
     const crypto = requireWebCrypto();
     const baseKey = await deriveHkdfBaseKey(fullSecretKey);
 
     return crypto.subtle.deriveKey(
-        getHkdfParams(ProtocolConstants.hkdfEncryptInfo),
+        getHkdfParams(ProtocolConstants.hkdfEncryptInfo, salt),
         baseKey,
         {name: 'AES-GCM', length: 256},
         false,
@@ -126,11 +136,11 @@ async function deriveSecretKey(fullSecretKey) {
     );
 }
 
-async function deriveAuthToken(fullSecretKey) {
+async function deriveAuthToken(fullSecretKey, salt) {
     const crypto = requireWebCrypto();
     const baseKey = await deriveHkdfBaseKey(fullSecretKey);
     const authBits = await crypto.subtle.deriveBits(
-        getHkdfParams(ProtocolConstants.hkdfAuthInfo),
+        getHkdfParams(ProtocolConstants.hkdfAuthInfo, salt),
         baseKey,
         256,
     );
@@ -202,10 +212,10 @@ export function getRandomString(stringLen) {
     return randomString;
 }
 
-export async function encryptSecretBytes(secretBytes, fullSecretKey) {
+export async function encryptSecretBytes(secretBytes, fullSecretKey, salt) {
     const crypto = requireWebCrypto();
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const encryptKey = await deriveSecretKey(fullSecretKey);
+    const encryptKey = await deriveSecretKey(fullSecretKey, salt);
     const encryptedBuffer = await crypto.subtle.encrypt(
         {name: 'AES-GCM', iv},
         encryptKey,
@@ -217,7 +227,7 @@ export async function encryptSecretBytes(secretBytes, fullSecretKey) {
 
     // Derived once and returned in both forms callers need: hashedKey is the
     // read token a reader presents, readTokenHash is what a v3 sender uploads.
-    const readToken = await deriveAuthToken(fullSecretKey);
+    const readToken = await deriveAuthToken(fullSecretKey, salt);
 
     return {
         encryptedBytes,
@@ -226,18 +236,18 @@ export async function encryptSecretBytes(secretBytes, fullSecretKey) {
     };
 }
 
-export async function hashSecretKey(fullSecretKey) {
-    return deriveAuthToken(fullSecretKey);
+export async function hashSecretKey(fullSecretKey, salt) {
+    return deriveAuthToken(fullSecretKey, salt);
 }
 
-export async function decryptSecretBytes(encryptedPayload, fullSecretKey) {
+export async function decryptSecretBytes(encryptedPayload, fullSecretKey, salt) {
     const crypto = requireWebCrypto();
     const encryptedBytes = toUint8Array(encryptedPayload);
     if (encryptedBytes.length <= 12) {
         throw new Error('Unsupported encrypted payload format');
     }
 
-    const decryptKey = await deriveSecretKey(fullSecretKey);
+    const decryptKey = await deriveSecretKey(fullSecretKey, salt);
     const decryptedBuffer = await crypto.subtle.decrypt(
         {name: 'AES-GCM', iv: encryptedBytes.slice(0, 12)},
         decryptKey,
@@ -247,8 +257,8 @@ export async function decryptSecretBytes(encryptedPayload, fullSecretKey) {
     return new Uint8Array(decryptedBuffer);
 }
 
-export async function encryptSecretMessage(secretMessage, fullSecretKey) {
-    const {encryptedBytes, hashedKey, readTokenHash} = await encryptSecretBytes(textEncoder.encode(secretMessage), fullSecretKey);
+export async function encryptSecretMessage(secretMessage, fullSecretKey, salt) {
+    const {encryptedBytes, hashedKey, readTokenHash} = await encryptSecretBytes(textEncoder.encode(secretMessage), fullSecretKey, salt);
 
     return {
         encryptedMessage: `${toBase64Url(encryptedBytes.slice(0, 12))}.${toBase64Url(encryptedBytes.slice(12))}`,
@@ -257,7 +267,7 @@ export async function encryptSecretMessage(secretMessage, fullSecretKey) {
     };
 }
 
-export async function decryptSecretMessage(cryptedMessage, fullSecretKey) {
+export async function decryptSecretMessage(cryptedMessage, fullSecretKey, salt) {
     const [encodedIv, encodedMessage] = cryptedMessage.split('.');
 
     if (!encodedIv || !encodedMessage) {
@@ -269,7 +279,7 @@ export async function decryptSecretMessage(cryptedMessage, fullSecretKey) {
     const encryptedBytes = new Uint8Array(iv.length + encryptedMessage.length);
     encryptedBytes.set(iv);
     encryptedBytes.set(encryptedMessage, iv.length);
-    const decryptedBytes = await decryptSecretBytes(encryptedBytes, fullSecretKey);
+    const decryptedBytes = await decryptSecretBytes(encryptedBytes, fullSecretKey, salt);
 
     return textDecoder.decode(decryptedBytes);
 }
@@ -278,15 +288,77 @@ export function buildSecretLink(origin, randomString, newId) {
     return `${normalizeOrigin(origin)}/v/#${randomString}${newId}`;
 }
 
-// A link fragment is exactly randomKeyLen + storageIdLen base64url characters —
-// nothing else can name a secret. The old check only rejected tokens of
-// randomKeyLen or fewer, so a link cut anywhere in the middle reached the server
-// and came back "no message", indistinguishable from an already-read secret.
-// Callers use this to tell the reader their link is broken rather than gone.
-export function isValidLinkToken(token) {
+export function expiryCode(now, durationSeconds) {
+    const day = Math.ceil((now + durationSeconds * 1000) / dayMs) % expiryDays;
+    return chars[Math.floor(day / expiryLowBase)] + chars[day % expiryLowBase];
+}
+
+function expiryDayOf(code) {
+    const high = chars.indexOf(code[0]);
+    const low = chars.indexOf(code[1]);
+    return code.length !== 2 || high < 0 || low < 0 || low >= expiryLowBase ? -1 : high * expiryLowBase + low;
+}
+
+export function isExpiryCodeInWindow(code, windowDays, now = Date.now()) {
+    const day = expiryDayOf(code);
+    const distance = (((day - Math.floor(now / dayMs)) % expiryDays) + expiryDays) % expiryDays;
+
+    return day >= 0 && (distance <= windowDays || distance === expiryDays - 1);
+}
+
+export function getLinkFormat(token) {
     const s = String(token ?? '');
-    return s.length === ProtocolConstants.randomKeyLen + ProtocolConstants.storageIdLen
-        && /^[A-Za-z0-9_-]+$/.test(s);
+    if (!/^[A-Za-z0-9_-]+$/.test(s)) {
+        return null;
+    }
+    if (s.length === ProtocolConstants.randomKeyLen + ProtocolConstants.storageIdLen) {
+        return 'legacy';
+    }
+
+    return s.length === shortTokenLen && expiryDayOf(s.slice(-2)) >= 0 ? 'short' : null;
+}
+
+export function isValidLinkToken(token) {
+    return getLinkFormat(token) !== null;
+}
+
+export function isShortLinkInWindow(token, now) {
+    return isExpiryCodeInWindow(token.slice(-2), shortLinkWindowDays, now);
+}
+
+export function createShortToken(durationSeconds, now = Date.now()) {
+    return getRandomString(shortKeyLen) + expiryCode(now, durationSeconds);
+}
+
+// The id ignores the passphrase, so a wrong passphrase still finds the secret and gets "wrong key".
+export async function deriveShortLink(token, passphrase = '') {
+    const baseKey = await deriveHkdfBaseKey(token);
+    const idBits = await requireWebCrypto().subtle.deriveBits(getHkdfParams('id', shortHkdfSalt), baseKey, 128);
+
+    return {
+        id: token.slice(-2) + toBase64Url(new Uint8Array(idBits)),
+        readToken: await hashSecretKey(token + passphrase, shortHkdfSalt),
+    };
+}
+
+export async function encryptShortSecretBytes(secretBytes, token, passphrase = '') {
+    const sealed = await encryptSecretBytes(secretBytes, token + passphrase, shortHkdfSalt);
+
+    return {...sealed, id: (await deriveShortLink(token)).id};
+}
+
+export async function encryptShortSecretMessage(secretMessage, token, passphrase = '') {
+    const sealed = await encryptSecretMessage(secretMessage, token + passphrase, shortHkdfSalt);
+
+    return {...sealed, id: (await deriveShortLink(token)).id};
+}
+
+export function decryptShortSecretBytes(encryptedPayload, token, passphrase = '') {
+    return decryptSecretBytes(encryptedPayload, token + passphrase, shortHkdfSalt);
+}
+
+export function decryptShortSecretMessage(cryptedMessage, token, passphrase = '') {
+    return decryptSecretMessage(cryptedMessage, token + passphrase, shortHkdfSalt);
 }
 
 export function parseSecretLink(link, fallbackHost = ProtocolConstants.defaultHost) {
@@ -314,13 +386,19 @@ export function parseSecretLink(link, fallbackHost = ProtocolConstants.defaultHo
         token = trimmed.slice(1);
     }
 
-    if (!isValidLinkToken(token)) {
+    const format = getLinkFormat(token);
+    if (!format) {
         throw new Error('Invalid secret link');
+    }
+
+    if (format === 'short') {
+        return {origin, token, format};
     }
 
     return {
         origin,
         token,
+        format,
         randomKey: token.slice(0, ProtocolConstants.randomKeyLen),
         id: token.slice(ProtocolConstants.randomKeyLen),
     };

@@ -106,8 +106,8 @@ export async function encryptFile(file, secretKey) {
  * Decrypt a file: AES-256-GCM decrypt, then unpack metadata + content
  * Returns { meta: {name, type, size}, fileBytes: Uint8Array }
  */
-export async function decryptFile(encryptedBytes, fullSecretKey) {
-    const decryptedBytes = await decryptSecretBytes(encryptedBytes, fullSecretKey);
+export async function decryptFile(encryptedBytes, fullSecretKey, salt) {
+    const decryptedBytes = await decryptSecretBytes(encryptedBytes, fullSecretKey, salt);
     return unpackFile(decryptedBytes);
 }
 

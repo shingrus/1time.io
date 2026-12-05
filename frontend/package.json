@@ -8,7 +8,7 @@
     "build": "astro build && node scripts/add-modulepreload.mjs && node scripts/build-llms-full.mjs && node scripts/prune-selfhosted.mjs && node scripts/check-links.mjs && node scripts/check-inline-scripts.mjs",
     "preview": "astro preview --port 3001",
     "check": "astro check",
-    "test": "node --test scripts/test-request-protocol.mjs scripts/test-my-secrets.mjs"
+    "test": "node --test scripts/test-request-protocol.mjs scripts/test-short-link-protocol.mjs scripts/test-my-secrets.mjs"
   },
   "dependencies": {
     "astro": "^7.4.13",

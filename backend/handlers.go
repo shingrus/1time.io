@@ -96,6 +96,20 @@ func resolveSaveScheme(legacyHashedKey, readTokenHash string, version int) (stor
 	}
 }
 
+const clientIDSaveVersion = 4
+
+// Wire version 4 stores a v3 record: only the id comes from the client.
+func resolveClientIDSave(id string, version int) (schemeVersion, clientDay int, ok bool) {
+	if id == "" {
+		return version, 0, true
+	}
+	if version != clientIDSaveVersion || !isValidClientID(id) {
+		return 0, 0, false
+	}
+	clientDay, _ = parseExpiryDay(id[:expiryCodeLen])
+	return secretSchemeV3, clientDay, true
+}
+
 const (
 	// Cloudflare's Free plan drops request bodies over 100 MiB at the edge, so a
 	// single-request (multipart) upload is pinned to that. Keep nginx's
@@ -148,6 +162,7 @@ var (
 	}
 	consumeMessageFromStorageFunc = consumeMessageFromStorage
 	reserveFileDownloadFunc       = reserveFileDownload
+	claimClientIDFunc             = claimClientIDWithClient
 	setFileRecordFunc             = func(storeKey string, value interface{}, ttl time.Duration) (bool, error) {
 		return getRedisClient().SetNX(getFileStoreKey(storeKey), value, ttl).Result()
 	}
@@ -182,14 +197,16 @@ func apiSaveSecret(r *http.Request) (responseCode int, response []byte) {
 		Version       int    `json:"v"`
 		Duration      int    `json:"duration"`
 		Views         int    `json:"views"`
+		Id            string `json:"id"`
 	}
 	dec := json.NewDecoder(r.Body)
 
 	if dec.More() {
 		err := dec.Decode(&payload)
 		if err == nil {
-			readTokenHash, scheme, schemeOK := resolveSaveScheme(payload.HashedKey, payload.ReadTokenHash, payload.Version)
-			if len(payload.SecretMessage) > 0 && schemeOK && isValidOptionalHash(payload.BurnTokenHash) {
+			schemeVersion, clientDay, idOK := resolveClientIDSave(payload.Id, payload.Version)
+			readTokenHash, scheme, schemeOK := resolveSaveScheme(payload.HashedKey, payload.ReadTokenHash, schemeVersion)
+			if len(payload.SecretMessage) > 0 && idOK && schemeOK && isValidOptionalHash(payload.BurnTokenHash) {
 
 				newMessage := StoredMessage{
 					Encrypted:     true,
@@ -213,6 +230,31 @@ func apiSaveSecret(r *http.Request) (responseCode int, response []byte) {
 					log.Printf("payload -> storage: %v, stored key: %v, scheme: %v, Duration: %v\n", payload.SecretMessage, readTokenHash, scheme, payload.Duration)
 				}
 				valueToStore, _ := json.Marshal(newMessage)
+				if payload.Id != "" {
+					if !expiryDayMatches(clientDay, time.Now(), payload.Duration) {
+						jResponse.Status = "clock"
+						response, _ = json.Marshal(jResponse)
+						return
+					}
+
+					status, claimErr := claimClientIDFunc(getRedisClient(), payload.Id, getStoreKey(payload.Id), valueToStore, time.Duration(payload.Duration)*time.Second)
+					if claimErr == nil {
+						jResponse.Status = status
+						if status == "ok" {
+							jResponse.NewId = payload.Id
+							if statsErr := incrementStoredSecretCountersFunc(views, time.Now().UTC()); statsErr != nil {
+								log.Printf("incrementStoredSecretCounters error: %v", statsErr)
+							}
+						}
+					} else if errors.Is(claimErr, errConsumeMessageContention) {
+						responseCode = http.StatusServiceUnavailable
+						jResponse.Status = "retry"
+					} else {
+						log.Println(claimErr)
+					}
+					response, _ = json.Marshal(jResponse)
+					return
+				}
 				storeKey, err := saveToStorageFunc(valueToStore, time.Duration(payload.Duration)*time.Second, views)
 				if err == nil {
 					jResponse.NewId = storeKey
@@ -378,7 +420,7 @@ func apiBurn(r *http.Request) (responseCode int, response []byte) {
 
 	if dec.More() {
 		if err := dec.Decode(&payload); err == nil && (payload.Kind == "message" || payload.Kind == "file") {
-			if !isValidStorageID(payload.Id) {
+			if !isValidSecretID(payload.Id) {
 				jResponse.Status = "no message"
 			} else if !isValidHashedKey(payload.BurnToken) {
 				jResponse.Status = "wrong key"
@@ -446,7 +488,7 @@ func apiGetMessage(r *http.Request) (responseCode int, response []byte) {
 			// A malformed id cannot name an existing secret ("no message"); a
 			// malformed key can never match ("wrong key"). Both mirror what the
 			// storage layer would answer, so no new response shape is introduced.
-			if !isValidStorageID(payload.Id) && !isValidRequestID(payload.Id) {
+			if !isValidSecretID(payload.Id) && !isValidRequestID(payload.Id) {
 				jResponse.Status = "no message"
 			} else if !isValidHashedKey(payload.HashedKey) {
 				jResponse.Status = "wrong key"
@@ -515,7 +557,7 @@ func apiSecretStatus(r *http.Request) (responseCode int, response []byte) {
 			// Keep only well-formed storage ids, capped at maxStatusIDs.
 			ids := make([]string, 0, len(payload.Ids))
 			for _, id := range payload.Ids {
-				if !isValidStorageID(id) && !isValidRequestID(id) {
+				if !isValidSecretID(id) && !isValidRequestID(id) {
 					continue
 				}
 				ids = append(ids, id)
@@ -644,7 +686,8 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 
 	hashedKey := r.FormValue("hashedKey")
 	submittedHash := r.FormValue("readTokenHash")
-	schemeVersion, _ := strconv.Atoi(r.FormValue("v"))
+	wireVersion, _ := strconv.Atoi(r.FormValue("v"))
+	clientID := r.FormValue("id")
 	durationStr := r.FormValue("duration")
 	viewsStr := r.FormValue("views")
 
@@ -656,14 +699,20 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 	}
 	defer file.Close()
 
+	schemeVersion, clientDay, idOK := resolveClientIDSave(clientID, wireVersion)
 	readTokenHash, scheme, schemeOK := resolveSaveScheme(hashedKey, submittedHash, schemeVersion)
 	burnTokenHash := r.FormValue("burnTokenHash")
-	if !schemeOK || !isValidOptionalHash(burnTokenHash) {
+	if !idOK || !schemeOK || !isValidOptionalHash(burnTokenHash) {
 		response, _ = json.Marshal(jResponse)
 		return
 	}
 
 	duration, views := parseFileLifetime(durationStr, viewsStr)
+	if clientID != "" && !expiryDayMatches(clientDay, time.Now(), duration) {
+		jResponse.Status = "clock"
+		response, _ = json.Marshal(jResponse)
+		return
+	}
 
 	if DEBUG {
 		log.Printf("payload -> file storage: %v bytes, stored key: %v, scheme: %v, Duration: %v\n", fileHeader.Size, readTokenHash, scheme, duration)
@@ -676,6 +725,33 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 		return
 	}
 	ttl := time.Duration(duration) * time.Second
+
+	if clientID != "" {
+		record := StoredFile{
+			Encrypted:     true,
+			HashedKey:     readTokenHash,
+			Version:       scheme,
+			BurnTokenHash: burnTokenHash,
+		}
+		if views != 1 {
+			record.Views = views
+		}
+		status, err := saveFileWithClientID(clientID, file, record, ttl, views)
+		switch {
+		case err == nil:
+			jResponse.Status = status
+			if status == "ok" {
+				jResponse.NewId = clientID
+			}
+		case errors.Is(err, errConsumeMessageContention):
+			responseCode = http.StatusServiceUnavailable
+			jResponse.Status = "retry"
+		default:
+			log.Printf("saveFileWithClientID error: %v", err)
+		}
+		response, _ = json.Marshal(jResponse)
+		return
+	}
 
 	for attempt := 0; attempt < maxStorageIDAttempts; attempt++ {
 		now := time.Now().UTC()
@@ -704,25 +780,7 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 			return
 		}
 
-		if _, err := io.Copy(storedFile, file); err != nil {
-			_ = storedFile.Close()
-			_ = os.Remove(filePath)
-			log.Printf("io.Copy error: %v", err)
-			response, _ = json.Marshal(jResponse)
-			return
-		}
-
-		if err := storedFile.Close(); err != nil {
-			_ = os.Remove(filePath)
-			log.Printf("Close error: %v", err)
-			response, _ = json.Marshal(jResponse)
-			return
-		}
-
-		expiresAt := now.Add(ttl)
-		if err := os.Chtimes(filePath, now, expiresAt); err != nil {
-			_ = os.Remove(filePath)
-			log.Printf("Chtimes error: %v", err)
+		if err := fillStoredFile(storedFile, filePath, file, now, ttl); err != nil {
 			response, _ = json.Marshal(jResponse)
 			return
 		}
@@ -765,6 +823,56 @@ func apiSaveSecretFile(r *http.Request) (responseCode int, response []byte) {
 	return
 }
 
+func fillStoredFile(storedFile *os.File, filePath string, file io.Reader, now time.Time, ttl time.Duration) error {
+	if _, err := io.Copy(storedFile, file); err != nil {
+		_ = storedFile.Close()
+		_ = os.Remove(filePath)
+		log.Printf("io.Copy error: %v", err)
+		return err
+	}
+
+	if err := storedFile.Close(); err != nil {
+		_ = os.Remove(filePath)
+		log.Printf("Close error: %v", err)
+		return err
+	}
+
+	if err := os.Chtimes(filePath, now, now.Add(ttl)); err != nil {
+		_ = os.Remove(filePath)
+		log.Printf("Chtimes error: %v", err)
+		return err
+	}
+	return nil
+}
+
+func saveFileWithClientID(id string, file io.Reader, record StoredFile, ttl time.Duration, views int) (string, error) {
+	now := time.Now().UTC()
+	filePath := filepath.Join(fileStorageDir, id+".enc")
+	storedFile, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) {
+		return "exists", nil
+	}
+	if err != nil {
+		return "error", err
+	}
+	if err := fillStoredFile(storedFile, filePath, file, now, ttl); err != nil {
+		return "error", err
+	}
+
+	record.FileUri = filePath
+	valueToStore, _ := json.Marshal(record)
+	status, err := claimClientIDFunc(getRedisClient(), id, getFileStoreKey(id), valueToStore, ttl)
+	if err != nil || status != "ok" {
+		_ = os.Remove(filePath)
+		return status, err
+	}
+
+	if err := incrementStoredFileCountersFunc(views, now); err != nil {
+		log.Printf("incrementStoredFileCounters error: %v", err)
+	}
+	return status, nil
+}
+
 func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 	jResponse := struct {
 		Status string `json:"status"`
@@ -800,16 +908,18 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 	}
 	defer chunk.Close()
 
-	version, _ := strconv.Atoi(r.FormValue("v"))
-	readTokenHash, scheme, schemeOK := resolveSaveScheme("", r.FormValue("readTokenHash"), version)
+	wireVersion, _ := strconv.Atoi(r.FormValue("v"))
+	clientID := r.FormValue("id")
+	schemeVersion, clientDay, idOK := resolveClientIDSave(clientID, wireVersion)
+	readTokenHash, scheme, schemeOK := resolveSaveScheme("", r.FormValue("readTokenHash"), schemeVersion)
 	isLast := index == chunks-1
 	duration, views, lifetimeOK := parseChunkLifetime(r.FormValue("duration"), r.FormValue("views"))
 	burnTokenHash := r.FormValue("burnTokenHash")
-	if !schemeOK || !lifetimeOK || !isValidOptionalHash(burnTokenHash) || chunkHeader.Size <= 0 || chunkHeader.Size > fileChunkBytes ||
+	if !idOK || !schemeOK || !lifetimeOK || !isValidOptionalHash(burnTokenHash) || chunkHeader.Size <= 0 || chunkHeader.Size > fileChunkBytes ||
 		(!isLast && chunkHeader.Size != fileChunkBytes) {
 		return
 	}
-	want := FileUpload{Chunks: chunks, HashedKey: readTokenHash, BurnTokenHash: burnTokenHash, Version: scheme, Duration: duration, Views: views}
+	want := FileUpload{Chunks: chunks, HashedKey: readTokenHash, BurnTokenHash: burnTokenHash, Version: scheme, Duration: duration, Views: views, ClientID: clientID}
 
 	hash := sha256.New()
 	_, err = io.Copy(hash, chunk)
@@ -842,9 +952,22 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 		return answerIfPublished(upload)
 	}
 
+	rejectClientID := func(status string) {
+		responseCode = http.StatusOK
+		jResponse.Status = status
+	}
+
 	upload, found, err := loadFileUpload(client, uploadID)
 	if err == nil && !found {
+		if clientID != "" && !expiryDayMatches(clientDay, time.Now(), duration) {
+			rejectClientID("clock")
+			return
+		}
 		upload, err = startFileUpload(client, uploadID, want)
+	}
+	if errors.Is(err, errClientIDTaken) {
+		rejectClientID("exists")
+		return
 	}
 	if err != nil {
 		log.Printf("apiSaveFileChunk: start upload: %v", err)
@@ -897,9 +1020,13 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 	}
 
 	newID, err := finishFileUpload(client, uploadID, upload.FileUpload, filePath)
-	if errors.Is(err, errFileUploadFinishing) {
+	if errors.Is(err, errFileUploadFinishing) || errors.Is(err, errConsumeMessageContention) {
 		responseCode = http.StatusServiceUnavailable
 		jResponse.Status = "retry"
+		return
+	}
+	if errors.Is(err, errClientIDTaken) {
+		rejectClientID("exists")
 		return
 	}
 	if err != nil {
@@ -913,9 +1040,19 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 	return
 }
 
+var errClientIDTaken = errors.New("client id is taken")
+
+const (
+	clientIDStartAttempts = 25
+	clientIDStartPoll     = 20 * time.Millisecond
+)
+
 func startFileUpload(client *redis.Client, uploadID string, want FileUpload) (FileUploadRecord, error) {
 	if err := os.MkdirAll(fileStorageDir, 0750); err != nil {
 		return FileUploadRecord{}, err
+	}
+	if want.ClientID != "" {
+		return startClientIDFileUpload(client, uploadID, want)
 	}
 
 	for attempt := 0; attempt < maxStorageIDAttempts; attempt++ {
@@ -947,6 +1084,50 @@ func startFileUpload(client *redis.Client, uploadID string, want FileUpload) (Fi
 	}
 
 	return FileUploadRecord{}, errStorageIDCollision
+}
+
+// A blob without an upload record may be a parallel first slice of this upload still claiming it, so wait for it.
+func startClientIDFileUpload(client *redis.Client, uploadID string, want FileUpload) (FileUploadRecord, error) {
+	taken, err := clientIDTaken(client, want.ClientID)
+	if err != nil {
+		return FileUploadRecord{}, err
+	}
+	if taken {
+		return FileUploadRecord{}, errClientIDTaken
+	}
+
+	want.StoreKey = want.ClientID
+	filePath := filepath.Join(fileStorageDir, want.StoreKey+".enc")
+	for attempt := 0; attempt < clientIDStartAttempts; attempt++ {
+		reserved, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if os.IsExist(err) {
+			upload, found, loadErr := loadFileUpload(client, uploadID)
+			if loadErr != nil {
+				return FileUploadRecord{}, loadErr
+			}
+			if found {
+				return upload, nil
+			}
+			time.Sleep(clientIDStartPoll)
+			continue
+		}
+		if err != nil {
+			return FileUploadRecord{}, err
+		}
+		_ = reserved.Close()
+		now := time.Now().UTC()
+		if err := os.Chtimes(filePath, now, now.Add(fileUploadTTL)); err != nil {
+			_ = os.Remove(filePath)
+			return FileUploadRecord{}, err
+		}
+
+		upload, err := claimFileUpload(client, uploadID, want)
+		if err != nil {
+			_ = os.Remove(filePath)
+		}
+		return upload, err
+	}
+	return FileUploadRecord{}, errClientIDTaken
 }
 
 func writeFileChunk(filePath string, index int, isLast bool, chunk io.Reader, size int64) error {
@@ -1029,10 +1210,17 @@ func finishFileUpload(client *redis.Client, uploadID string, upload FileUpload, 
 
 	now := time.Now().UTC()
 	ttl := time.Duration(upload.Duration) * time.Second
-	created, err := setFileRecordFunc(upload.StoreKey, valueToStore, ttl)
+	created, err := storeFileRecord(client, upload, valueToStore, ttl)
 	if err == nil && !created {
 		// A completion that died after creating the record left it for us.
-		err = adoptFileRecord(client, upload.StoreKey, filePath)
+		err = adoptFileRecord(client, upload, filePath)
+		if upload.ClientID != "" && err == redis.Nil {
+			_ = os.Remove(filePath)
+			err = errClientIDTaken
+		}
+		if upload.ClientID != "" && errors.Is(err, errStorageIDCollision) {
+			err = errClientIDTaken
+		}
 	}
 	if err != nil {
 		return "", err
@@ -1058,8 +1246,16 @@ func finishFileUpload(client *redis.Client, uploadID string, upload FileUpload, 
 	return upload.StoreKey, nil
 }
 
-func adoptFileRecord(client *redis.Client, storeKey, filePath string) error {
-	value, err := client.Get(getFileStoreKey(storeKey)).Result()
+func storeFileRecord(client *redis.Client, upload FileUpload, value []byte, ttl time.Duration) (bool, error) {
+	if upload.ClientID == "" {
+		return setFileRecordFunc(upload.StoreKey, value, ttl)
+	}
+	status, err := claimClientIDFunc(client, upload.ClientID, getFileStoreKey(upload.ClientID), value, ttl)
+	return status == "ok", err
+}
+
+func adoptFileRecord(client *redis.Client, upload FileUpload, filePath string) error {
+	value, err := client.Get(getFileStoreKey(upload.StoreKey)).Result()
 	if err != nil {
 		return err
 	}
@@ -1067,7 +1263,7 @@ func adoptFileRecord(client *redis.Client, storeKey, filePath string) error {
 	if err := json.Unmarshal([]byte(value), &existing); err != nil {
 		return err
 	}
-	if existing.FileUri != filePath {
+	if existing.FileUri != filePath || (upload.ClientID != "" && existing.HashedKey != upload.HashedKey) {
 		return errStorageIDCollision
 	}
 	return nil
@@ -1100,7 +1296,7 @@ func apiGetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Validate the fixed id/hashedKey shapes before they reach Redis key building.
-	if err := dec.Decode(&payload); err != nil || !isValidStorageID(payload.Id) || !isValidHashedKey(payload.HashedKey) {
+	if err := dec.Decode(&payload); err != nil || !isValidSecretID(payload.Id) || !isValidHashedKey(payload.HashedKey) {
 		writeFileError(w, http.StatusBadRequest)
 		return
 	}

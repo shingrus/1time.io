@@ -37,8 +37,8 @@ function oneTimeRandomKey_() {
   return Array.from(oneTimeRandomBytes_(20), (byte) => alphabet[byte & 63]).join('');
 }
 
-function oneTimeHkdf_(material, info) {
-  const pseudoRandomKey = oneTimeHmac_(oneTimeUtf8_('onetimelink:v2'), material);
+function oneTimeHkdf_(material, info, salt = 'onetimelink:v2') {
+  const pseudoRandomKey = oneTimeHmac_(oneTimeUtf8_(salt), material);
   return oneTimeHmac_(pseudoRandomKey, Uint8Array.from([...oneTimeUtf8_(info), 1]));
 }
 
@@ -51,6 +51,24 @@ function oneTimeKeys_(passphrase, randomKey) {
     readToken,
     readTokenHash: oneTimeHex_(oneTimeUnsigned_(hashBytes)),
   };
+}
+
+function oneTimeShortKeys_(token, passphrase) {
+  const salt = 'onetimelink:v4';
+  const material = oneTimeUtf8_(token + passphrase);
+  const readToken = oneTimeHex_(oneTimeHkdf_(material, 'auth', salt));
+  return {
+    id: token.slice(22) + oneTimeBase64Url_(oneTimeHkdf_(oneTimeUtf8_(token), 'id', salt).slice(0, 16)),
+    aesKey: oneTimeHkdf_(material, 'encrypt', salt),
+    readToken,
+  };
+}
+
+function oneTimeShortLinkInWindow_(token) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const day = alphabet.indexOf(token[22]) * 62 + alphabet.indexOf(token[23]);
+  const distance = (((day - Math.floor(Date.now() / 86400000)) % 3968) + 3968) % 3968;
+  return distance <= 33 || distance === 3967;
 }
 
 function oneTimeEncrypt_(text, aesKey) {
@@ -72,8 +90,11 @@ function oneTimeOrigin_(host) {
 }
 
 function oneTimeParseLink_(link) {
-  const match = /^(https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?)\/v\/#([A-Za-z0-9_-]{42})$/.exec(String(link).trim());
-  if (!match) throw new Error('Not a 1time text link: expected https://host/v/# followed by 42 characters.');
+  const text = String(link).trim();
+  const short = /^(https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?)\/v\/#([A-Za-z0-9_-]{23}[A-Za-z0-9])$/.exec(text);
+  if (short) return {origin: short[1], token: short[2]};
+  const match = /^(https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?)\/v\/#([A-Za-z0-9_-]{42})$/.exec(text);
+  if (!match) throw new Error('Not a 1time text link: expected https://host/v/# followed by 42 or 24 characters.');
   return {origin: match[1], randomKey: match[2].slice(0, 20), id: match[2].slice(20)};
 }
 
@@ -123,8 +144,10 @@ function createOneTimeLink(secret, options) {
 
 function readOneTimeLink(link, passphrase = '') {
   const parts = oneTimeParseLink_(link);
-  const keys = oneTimeKeys_(passphrase, parts.randomKey);
-  const response = oneTimeApi_(parts.origin, 'get', {id: parts.id, hashedKey: keys.readToken});
+  const short = Boolean(parts.token);
+  if (short && !oneTimeShortLinkInWindow_(parts.token)) throw new Error('No message: already read, expired or never existed.');
+  const keys = short ? oneTimeShortKeys_(parts.token, passphrase) : oneTimeKeys_(passphrase, parts.randomKey);
+  const response = oneTimeApi_(parts.origin, 'get', {id: short ? keys.id : parts.id, hashedKey: keys.readToken});
   if (response.status === 'ok') {
     return {
       text: oneTimeDecrypt_(response.cryptedMessage, keys.aesKey),

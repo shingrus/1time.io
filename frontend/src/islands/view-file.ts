@@ -1,5 +1,5 @@
 import {Constants, formatRemaining} from '../lib/util.js';
-import {hashSecretKey, isValidLinkToken} from '../lib/protocol.mjs';
+import {ProtocolConstants, deriveShortLink, getLinkFormat, hashSecretKey, isShortLinkInWindow, shortHkdfSalt} from '../lib/protocol.mjs';
 import {formatBytes, getFile} from '../lib/fileApi.js';
 import {createFileUrl, decryptFile, saveFileUrl} from '../lib/fileProtocol.js';
 
@@ -88,6 +88,8 @@ if (form) {
 
     const hash = window.location.hash || '';
     const linkKey = hash.length > 1 ? hash.slice(1) : '';
+    const linkFormat = getLinkFormat(linkKey);
+    const linkIsGone = linkFormat === 'short' && !isShortLinkInWindow(linkKey);
 
     // Terminal states are mutually exclusive; the passphrase field overlays pre-read.
     const showOnly = (visible: HTMLElement) => {
@@ -98,8 +100,10 @@ if (form) {
 
     // See view-secret.ts: a fragment that cannot name a file is known bad at load,
     // so there is nothing to confirm and nothing to consume.
-    if (!isValidLinkToken(linkKey)) {
+    if (!linkFormat) {
         showOnly(brokenLinkSection);
+    } else if (linkIsGone) {
+        showOnly(noMessageSection);
     }
 
     let savedFile: {url: string; name: string} | null = null;
@@ -192,19 +196,20 @@ if (form) {
         }
     };
 
-    if (isValidLinkToken(linkKey)) {
-        const linkId = linkKey.slice(Constants.randomKeyLen);
-        void keptStore('readwrite', (store) => {
-            sweepExpired(store);
-            return store.get(linkId);
-        }).then((found) => {
+    if (linkFormat && !linkIsGone) {
+        void (async () => {
+            const linkId = linkFormat === 'short' ? (await deriveShortLink(linkKey)).id : linkKey.slice(Constants.randomKeyLen);
+            const found = await keptStore('readwrite', (store) => {
+                sweepExpired(store);
+                return store.get(linkId);
+            });
             const copy = found as {c?: unknown; t?: unknown} | undefined;
             if (!isDownloading && copy?.c instanceof Uint8Array && isFresh(copy.t)) {
                 keptCopy = {c: copy.c, t: copy.t as number};
                 renderPreRead();
                 deleteWhenExpired(linkId, keptCopy.t);
             }
-        });
+        })();
     } else {
         void keptStore('readwrite', (store) => {
             sweepExpired(store);
@@ -265,8 +270,12 @@ if (form) {
         wrongKeyAlert.toggleAttribute('hidden', true);
         // See view-secret.ts: a fragment of the wrong length or alphabet is a cut
         // link, not a consumed one.
-        if (!isValidLinkToken(linkKey)) {
+        if (!linkFormat) {
             showOnly(brokenLinkSection);
+            return;
+        }
+        if (linkIsGone) {
+            showOnly(noMessageSection);
             return;
         }
 
@@ -277,13 +286,18 @@ if (form) {
         downloadedSection.toggleAttribute('hidden', true);
         preReadSection.toggleAttribute('hidden', false);
 
-        const randomKey = linkKey.slice(0, Constants.randomKeyLen);
-        const id = linkKey.slice(Constants.randomKeyLen);
-        const fullSecretKey = secretKeyInput.value + randomKey;
+        const shortLink = linkFormat === 'short' ? await deriveShortLink(linkKey, secretKeyInput.value).catch(() => null) : null;
+        if (linkFormat === 'short' && !shortLink) {
+            showOnly(errorSection);
+            return;
+        }
+        const id = shortLink ? shortLink.id : linkKey.slice(Constants.randomKeyLen);
+        const fullSecretKey = shortLink ? linkKey + secretKeyInput.value : secretKeyInput.value + linkKey.slice(0, Constants.randomKeyLen);
+        const salt = shortLink ? shortHkdfSalt : ProtocolConstants.hkdfSalt;
 
         if (keptCopy && isFresh(keptCopy.t)) {
             setPhase('decrypting');
-            const file = await decryptFile(keptCopy.c, fullSecretKey).catch(() => null);
+            const file = await decryptFile(keptCopy.c, fullSecretKey, salt).catch(() => null);
             setPhase('idle');
             if (file) {
                 keptAt = keptCopy.t;
@@ -305,7 +319,7 @@ if (form) {
 
         let result;
         try {
-            const hashed = await hashSecretKey(fullSecretKey);
+            const hashed = shortLink ? shortLink.readToken : await hashSecretKey(fullSecretKey);
             result = await getFile(id, hashed, onProgress);
         } catch {
             // Transport/network failure — do NOT mask it as "already read".
@@ -331,7 +345,7 @@ if (form) {
         if (result.status === 'ok' && result.data) {
             try {
                 setPhase('decrypting');
-                const {meta, fileBytes} = await decryptFile(result.data, fullSecretKey);
+                const {meta, fileBytes} = await decryptFile(result.data, fullSecretKey, salt);
                 setPhase('idle');
                 // Older backends omit the header and only support one download.
                 const viewsLeft = typeof result.viewsLeft === 'number' ? result.viewsLeft : 0;

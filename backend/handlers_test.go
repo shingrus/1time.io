@@ -51,6 +51,7 @@ func restoreHandlerHooks(t *testing.T) {
 	originalIncrementStoredSecretCounters := incrementStoredSecretCountersFunc
 	originalPublishFileUpload := publishFileUploadFunc
 	originalBurn := burnFunc
+	originalClaimClientID := claimClientIDFunc
 
 	// Stats are a side effect of saving; stub them out so tests do not need Redis.
 	incrementStoredSecretCountersFunc = func(views int, now time.Time) error { return nil }
@@ -69,6 +70,7 @@ func restoreHandlerHooks(t *testing.T) {
 		incrementStoredSecretCountersFunc = originalIncrementStoredSecretCounters
 		publishFileUploadFunc = originalPublishFileUpload
 		burnFunc = originalBurn
+		claimClientIDFunc = originalClaimClientID
 	})
 }
 
@@ -3139,5 +3141,704 @@ func TestAPISaveFileChunkedCarriesTheBurnTokenHash(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(fileStorageDir, done.NewId+".enc")); !os.IsNotExist(err) {
 		t.Fatalf("blob still on disk, stat err=%v", err)
+	}
+}
+
+// --- client-chosen ids (short links) ------------------------------------------
+
+const clientIDTail = "ABCDEFGHIJKLMNOPQRSTUV"
+
+func clientIDFor(duration int, tail string) string {
+	return expiryFor(duration) + tail
+}
+
+func useRedisForClientIDs(t *testing.T, client *redis.Client) {
+	t.Helper()
+	useRedisForBurn(t, client)
+
+	fileUploadRedisFunc = func() *redis.Client { return client }
+	claimClientIDFunc = func(_ *redis.Client, id, storeKey string, value []byte, ttl time.Duration) (string, error) {
+		return claimClientIDWithClient(client, id, storeKey, value, ttl)
+	}
+	t.Cleanup(func() { fileUploadRedisFunc = getRedisClient })
+}
+
+func saveSecretWithID(t *testing.T, id string, extra string) map[string]interface{} {
+	t.Helper()
+	body := `{"id":"` + id + `","secretMessage":"ciphertext","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600` + extra + `}`
+	_, response := postRequestAPI(t, apiSaveSecret, "/api/saveSecret", body)
+	return response
+}
+
+func TestSaveSecretWithClientIDStoresV3RecordAndSeenMarker(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	counted := 0
+	incrementStoredSecretCountersFunc = func(int, time.Time) error {
+		counted++
+		return nil
+	}
+	id := clientIDFor(3600, clientIDTail)
+
+	response := saveSecretWithID(t, id, `,"views":3,"burnTokenHash":"`+sha256Hex(testBurnToken)+`"`)
+	if response["status"] != "ok" || response["newId"] != id {
+		t.Fatalf("save = %v, want ok with newId %s", response, id)
+	}
+	if counted != 1 {
+		t.Fatalf("stored-secret counters incremented %d times, want 1", counted)
+	}
+
+	raw, err := client.Get(getStoreKey(id)).Result()
+	if err != nil {
+		t.Fatalf("record missing: %v", err)
+	}
+	var stored StoredMessage
+	_ = json.Unmarshal([]byte(raw), &stored)
+	if stored.Version != secretSchemeV3 || stored.HashedKey != testHashedKey || stored.Views != 3 || stored.BurnTokenHash != sha256Hex(testBurnToken) {
+		t.Fatalf("stored record = %#v, want a v3 record with 3 views and the burn hash", stored)
+	}
+	if ttl := client.TTL(getStoreKey(id)).Val(); ttl < 3500*time.Second || ttl > 3600*time.Second {
+		t.Fatalf("record TTL = %s, want the 3600s duration", ttl)
+	}
+	seenTTL := client.TTL(getSecretSeenKey(id)).Val()
+	if want := 3600*time.Second + secretIDReuseBlock; seenTTL < want-10*time.Second || seenTTL > want {
+		t.Fatalf("secretSeen TTL = %s, want duration + 2 days (%s)", seenTTL, want)
+	}
+}
+
+func TestSaveSecretWithClientIDStaysReadableByTheOldReadRequest(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	id := clientIDFor(3600, clientIDTail)
+	readToken := strings.Repeat("c", hashedKeyHexLen)
+
+	body := `{"id":"` + id + `","secretMessage":"ciphertext","readTokenHash":"` + v3StoredHash(readToken) + `","v":4,"duration":3600}`
+	if _, response := postRequestAPI(t, apiSaveSecret, "/api/saveSecret", body); response["status"] != "ok" {
+		t.Fatalf("save = %v", response)
+	}
+
+	_, wrong := postRequestAPI(t, apiGetMessage, "/api/get", `{"id":"`+id+`","hashedKey":"`+testHashedKey+`"}`)
+	if wrong["status"] != "wrong key" {
+		t.Fatalf("read with another token = %v, want wrong key", wrong)
+	}
+	_, read := postRequestAPI(t, apiGetMessage, "/api/get", readBody2(id, readToken))
+	if read["status"] != "ok" || read["cryptedMessage"] != "ciphertext" {
+		t.Fatalf("read = %v, want the ciphertext", read)
+	}
+	_, again := postRequestAPI(t, apiGetMessage, "/api/get", readBody2(id, readToken))
+	if again["status"] != "no message" {
+		t.Fatalf("second read = %v, want no message", again)
+	}
+}
+
+func readBody2(id, readToken string) string {
+	return `{"id":"` + id + `","hashedKey":"` + readToken + `"}`
+}
+
+func TestClientIDCannotBeSavedAgainWhileLiveOrAfterReadBurnOrExpiry(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	counted := 0
+	incrementStoredSecretCountersFunc = func(int, time.Time) error {
+		counted++
+		return nil
+	}
+	const exists = "exists"
+
+	live := clientIDFor(3600, clientIDTail)
+	saveSecretWithID(t, live, `,"burnTokenHash":"`+sha256Hex(testBurnToken)+`"`)
+	if response := saveSecretWithID(t, live, ""); response["status"] != exists || response["newId"] != "0" {
+		t.Fatalf("save while live = %v, want exists", response)
+	}
+
+	if status := postBurn(t, burnBody(live, testBurnToken, "message")); status != "ok" {
+		t.Fatalf("burn = %q, want ok", status)
+	}
+	if response := saveSecretWithID(t, live, ""); response["status"] != exists {
+		t.Fatalf("save after burn = %v, want exists", response)
+	}
+
+	read := clientIDFor(3600, "BBBBBBBBBBBBBBBBBBBBBB")
+	body := `{"id":"` + read + `","secretMessage":"ciphertext","readTokenHash":"` + v3StoredHash(testReadToken) + `","v":4,"duration":3600}`
+	postRequestAPI(t, apiSaveSecret, "/api/saveSecret", body)
+	if _, response := postRequestAPI(t, apiGetMessage, "/api/get", readBody2(read, testReadToken)); response["status"] != "ok" {
+		t.Fatalf("read = %v", response)
+	}
+	if response := saveSecretWithID(t, read, ""); response["status"] != exists {
+		t.Fatalf("save after read = %v, want exists", response)
+	}
+
+	expired := clientIDFor(3600, "CCCCCCCCCCCCCCCCCCCCCC")
+	saveSecretWithID(t, expired, "")
+	client.Del(getStoreKey(expired))
+	if response := saveSecretWithID(t, expired, ""); response["status"] != exists {
+		t.Fatalf("save after expiry = %v, want exists", response)
+	}
+
+	if counted != 3 {
+		t.Fatalf("counters incremented %d times, want 3: refused saves must not count", counted)
+	}
+	if client.Exists(getSecretSeenKey(live), getSecretSeenKey(read), getSecretSeenKey(expired)).Val() != 3 {
+		t.Fatal("secretSeen must survive burn, read and expiry")
+	}
+}
+
+func TestClientIDClockCheckStoresNothing(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+
+	farOff := clientIDFor(3600+10*86400, clientIDTail)
+	rec := httptest.NewRecorder()
+	apiHandler(rec, httptest.NewRequest(http.MethodPost, "/api/saveSecret", strings.NewReader(
+		`{"id":"`+farOff+`","secretMessage":"ciphertext","readTokenHash":"`+testHashedKey+`","v":4,"duration":3600}`)))
+	if rec.Body.String() != `{"status":"clock","newId":"0"}` {
+		t.Fatalf("far-off marker -> %s, want clock", rec.Body.String())
+	}
+
+	past := clientIDFor(-5*86400, clientIDTail)
+	if response := saveSecretWithID(t, past, ""); response["status"] != "clock" {
+		t.Fatalf("past marker = %v, want clock", response)
+	}
+	if client.Exists(getStoreKey(farOff), getSecretSeenKey(farOff), getStoreKey(past), getSecretSeenKey(past)).Val() != 0 {
+		t.Fatal("a clock refusal must store neither the record nor the seen marker")
+	}
+
+	clamped := clientIDFor(maxDuration, "DDDDDDDDDDDDDDDDDDDDDD")
+	body := `{"id":"` + clamped + `","secretMessage":"ciphertext","readTokenHash":"` + testHashedKey + `","v":4,"duration":99999999}`
+	if _, response := postRequestAPI(t, apiSaveSecret, "/api/saveSecret", body); response["status"] != "clock" {
+		t.Fatalf("an over-long duration is clamped to 1 day, so a 30-day marker is %v, want clock", response)
+	}
+}
+
+func TestClientIDSaveRejectsBadShapesAndVersions(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	marker := expiryFor(3600)
+
+	for name, body := range map[string]string{
+		"short id":           `{"id":"` + marker + clientIDTail[:21] + `","secretMessage":"c","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600}`,
+		"long id":            `{"id":"` + marker + clientIDTail + `A","secretMessage":"c","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600}`,
+		"bad marker":         `{"id":"A_` + clientIDTail + `","secretMessage":"c","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600}`,
+		"foreign character":  `{"id":"` + marker + clientIDTail[:21] + `!","secretMessage":"c","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600}`,
+		"id with v3":         `{"id":"` + marker + clientIDTail + `","secretMessage":"c","readTokenHash":"` + testHashedKey + `","v":3,"duration":3600}`,
+		"id without version": `{"id":"` + marker + clientIDTail + `","secretMessage":"c","readTokenHash":"` + testHashedKey + `","duration":3600}`,
+		"v4 without id":      `{"secretMessage":"c","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600}`,
+		"legacy key":         `{"id":"` + marker + clientIDTail + `","secretMessage":"c","hashedKey":"` + testHashedKey + `","v":4,"duration":3600}`,
+		"bad hash":           `{"id":"` + marker + clientIDTail + `","secretMessage":"c","readTokenHash":"nope","v":4,"duration":3600}`,
+		"empty message":      `{"id":"` + marker + clientIDTail + `","secretMessage":"","readTokenHash":"` + testHashedKey + `","v":4,"duration":3600}`,
+	} {
+		rec := httptest.NewRecorder()
+		apiHandler(rec, httptest.NewRequest(http.MethodPost, "/api/saveSecret", strings.NewReader(body)))
+		if rec.Body.String() != `{"status":"error","newId":"0"}` {
+			t.Errorf("%s -> %s, want error", name, rec.Body.String())
+		}
+	}
+	if keys := client.Keys("*").Val(); len(keys) != 0 {
+		t.Fatalf("rejected saves left keys behind: %v", keys)
+	}
+}
+
+func TestSaveSecretWithoutIDIsUnchanged(t *testing.T) {
+	restoreHandlerHooks(t)
+	claimClientIDFunc = func(*redis.Client, string, string, []byte, time.Duration) (string, error) {
+		t.Fatal("a save without id must not claim a client id")
+		return "", nil
+	}
+	saveToStorageFunc = func(value interface{}, duration time.Duration, views int) (string, error) {
+		return testStorageID, nil
+	}
+
+	_, response := postRequestAPI(t, apiSaveSecret, "/api/saveSecret",
+		`{"secretMessage":"ciphertext","readTokenHash":"`+testHashedKey+`","v":3,"duration":60}`)
+	if response["status"] != "ok" || response["newId"] != testStorageID {
+		t.Fatalf("save without id = %v, want the server-made id", response)
+	}
+}
+
+func TestClientIDSaveRetriesOnContention(t *testing.T) {
+	restoreHandlerHooks(t)
+	claimClientIDFunc = func(*redis.Client, string, string, []byte, time.Duration) (string, error) {
+		return "error", errConsumeMessageContention
+	}
+
+	code, response := postRequestAPI(t, apiSaveSecret, "/api/saveSecret",
+		`{"id":"`+clientIDFor(3600, clientIDTail)+`","secretMessage":"c","readTokenHash":"`+testHashedKey+`","v":4,"duration":3600}`)
+	if code != http.StatusServiceUnavailable || response["status"] != "retry" {
+		t.Fatalf("contention -> %d %v, want 503 retry", code, response)
+	}
+}
+
+func TestClientIDConcurrentSavesStoreOne(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	id := clientIDFor(3600, clientIDTail)
+
+	var wg sync.WaitGroup
+	var ok, exists atomic.Int32
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			switch status, _ := claimClientIDWithClient(client, id, getStoreKey(id), []byte(`{}`), time.Minute); status {
+			case "ok":
+				ok.Add(1)
+			case "exists":
+				exists.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != 1 || exists.Load() != 7 {
+		t.Fatalf("ok %d, exists %d, want 1 and 7", ok.Load(), exists.Load())
+	}
+}
+
+func singleFileRequest(fields map[string]string, body []byte) *http.Request {
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	for name, value := range fields {
+		_ = writer.WriteField(name, value)
+	}
+	part, _ := writer.CreateFormFile("file", "encrypted.bin")
+	_, _ = part.Write(body)
+	_ = writer.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/saveFile", &form)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	return req
+}
+
+func clientFileFields(id string) map[string]string {
+	return map[string]string{"id": id, "readTokenHash": v3StoredHash(testReadToken), "v": "4", "duration": "3600"}
+}
+
+func TestSaveFileWithClientIDSingleRequest(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	originalDir := fileStorageDir
+	fileStorageDir = t.TempDir()
+	t.Cleanup(func() { fileStorageDir = originalDir })
+	counted := 0
+	incrementStoredFileCountersFunc = func(int, time.Time) error {
+		counted++
+		return nil
+	}
+	id := clientIDFor(3600, clientIDTail)
+	blobPath := filepath.Join(fileStorageDir, id+".enc")
+
+	fields := clientFileFields(id)
+	fields["views"] = "2"
+	code, response := apiSaveSecretFile(singleFileRequest(fields, []byte("encrypted file bytes")))
+	if code != http.StatusOK || string(response) != `{"status":"ok","newId":"`+id+`"}` {
+		t.Fatalf("save = %d %s, want ok with the client id", code, response)
+	}
+	if counted != 1 {
+		t.Fatalf("file counters incremented %d times, want 1", counted)
+	}
+	if stored, _ := os.ReadFile(blobPath); string(stored) != "encrypted file bytes" {
+		t.Fatalf("blob at %s = %q", blobPath, stored)
+	}
+	var record StoredFile
+	raw, _ := client.Get(getFileStoreKey(id)).Result()
+	_ = json.Unmarshal([]byte(raw), &record)
+	if record.FileUri != blobPath || record.Version != secretSchemeV3 || record.HashedKey != v3StoredHash(testReadToken) || record.Views != 2 {
+		t.Fatalf("record = %#v", record)
+	}
+	if client.Exists(getSecretSeenKey(id)).Val() != 1 {
+		t.Fatal("secretSeen missing")
+	}
+
+	_, again := apiSaveSecretFile(singleFileRequest(clientFileFields(id), []byte("someone else")))
+	if string(again) != `{"status":"exists","newId":"0"}` {
+		t.Fatalf("second save of a live id = %s, want exists", again)
+	}
+	if stored, _ := os.ReadFile(blobPath); string(stored) != "encrypted file bytes" {
+		t.Fatalf("a refused save changed the live blob: %q", stored)
+	}
+
+	for i := 0; i < 2; i++ {
+		reservation, status, err := reserveFileDownloadWithClient(client, id, testReadToken)
+		if err != nil || status != "ok" {
+			t.Fatalf("download %d = %q, %v", i, status, err)
+		}
+		reservation.File.Close()
+	}
+	_ = os.Remove(blobPath)
+	_, revived := apiSaveSecretFile(singleFileRequest(clientFileFields(id), []byte("revived")))
+	if string(revived) != `{"status":"exists","newId":"0"}` {
+		t.Fatalf("save after the last download = %s, want exists", revived)
+	}
+	if _, err := os.Stat(blobPath); !os.IsNotExist(err) {
+		t.Fatalf("a refused save left a blob behind: %v", err)
+	}
+}
+
+func TestSaveFileWithClientIDClockAndShape(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	originalDir := fileStorageDir
+	fileStorageDir = t.TempDir()
+	t.Cleanup(func() { fileStorageDir = originalDir })
+
+	farOff := clientIDFor(3600+10*86400, clientIDTail)
+	if _, response := apiSaveSecretFile(singleFileRequest(clientFileFields(farOff), []byte("x"))); string(response) != `{"status":"clock","newId":"0"}` {
+		t.Fatalf("far-off marker = %s, want clock", response)
+	}
+	bad := clientFileFields(clientIDFor(3600, clientIDTail[:20]))
+	if _, response := apiSaveSecretFile(singleFileRequest(bad, []byte("x"))); string(response) != `{"status":"error","newId":"0"}` {
+		t.Fatalf("short id = %s, want error", response)
+	}
+	oldVersion := clientFileFields(clientIDFor(3600, clientIDTail))
+	oldVersion["v"] = "3"
+	if _, response := apiSaveSecretFile(singleFileRequest(oldVersion, []byte("x"))); string(response) != `{"status":"error","newId":"0"}` {
+		t.Fatalf("id with v3 = %s, want error", response)
+	}
+	if entries, _ := os.ReadDir(fileStorageDir); len(entries) != 0 || len(client.Keys("*").Val()) != 0 {
+		t.Fatalf("refused saves left %d blobs and keys %v", len(entries), client.Keys("*").Val())
+	}
+}
+
+func TestClientIDIsSharedBetweenTextAndFiles(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	originalDir := fileStorageDir
+	fileStorageDir = t.TempDir()
+	t.Cleanup(func() { fileStorageDir = originalDir })
+
+	textFirst := clientIDFor(3600, clientIDTail)
+	saveSecretWithID(t, textFirst, "")
+	_, response := apiSaveSecretFile(singleFileRequest(clientFileFields(textFirst), []byte("file")))
+	if string(response) != `{"status":"exists","newId":"0"}` {
+		t.Fatalf("file over a live text id = %s, want exists", response)
+	}
+	if entries, _ := os.ReadDir(fileStorageDir); len(entries) != 0 {
+		t.Fatalf("the refused file left %d blobs", len(entries))
+	}
+
+	fileFirst := clientIDFor(3600, "EEEEEEEEEEEEEEEEEEEEEE")
+	if _, response := apiSaveSecretFile(singleFileRequest(clientFileFields(fileFirst), []byte("file"))); !strings.Contains(string(response), `"ok"`) {
+		t.Fatalf("file save = %s", response)
+	}
+	if response := saveSecretWithID(t, fileFirst, ""); response["status"] != "exists" {
+		t.Fatalf("text over a live file id = %v, want exists", response)
+	}
+}
+
+func TestReadEndpointsAcceptClientIDs(t *testing.T) {
+	client := startTestRedis(t)
+	useRedisForClientIDs(t, client)
+	id := clientIDFor(3600, clientIDTail)
+	filePath := filepath.Join(t.TempDir(), id+".enc")
+	if err := os.WriteFile(filePath, []byte("blob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeTestFile(t, client, id, StoredFile{Encrypted: true, FileUri: filePath, HashedKey: v3StoredHash(testReadToken), Version: secretSchemeV3, BurnTokenHash: sha256Hex(testBurnToken)}, time.Minute)
+
+	secretsExistFunc = func(ids []string) (map[string]bool, error) {
+		live := map[string]bool{}
+		for _, id := range ids {
+			live[id] = client.Exists(getStoreKey(id), getFileStoreKey(id)).Val() > 0
+		}
+		return live, nil
+	}
+	_, status := postRequestAPI(t, apiSecretStatus, "/api/secretStatus", `{"ids":["`+id+`"]}`)
+	if status["secrets"].(map[string]interface{})[id] != true {
+		t.Fatalf("secretStatus = %v, want the client id reported live", status)
+	}
+
+	rec := httptest.NewRecorder()
+	apiGetFile(rec, httptest.NewRequest(http.MethodPost, "/api/getFile", strings.NewReader(readBody(id))))
+	if rec.Code != http.StatusOK || rec.Body.String() != "blob" {
+		t.Fatalf("getFile = %d %q, want the blob", rec.Code, rec.Body.String())
+	}
+
+	burnable := clientIDFor(3600, "FFFFFFFFFFFFFFFFFFFFFF")
+	storeTestMessage(t, client, burnable, burnableMessage(0), time.Minute)
+	if got := postBurn(t, burnBody(burnable, testBurnToken, "message")); got != "ok" {
+		t.Fatalf("burn = %q, want ok", got)
+	}
+	if _, response := postRequestAPI(t, apiGetMessage, "/api/get", readBody(burnable)); response["status"] != "no message" {
+		t.Fatalf("read after burn = %v, want no message", response)
+	}
+
+	_, malformed := postRequestAPI(t, apiGetMessage, "/api/get", readBody("A_"+clientIDTail))
+	if malformed["status"] != "no message" {
+		t.Fatalf("24 characters with a malformed marker = %v, want no message", malformed)
+	}
+}
+
+func chunkFieldsWithID(id string) map[string]string {
+	return map[string]string{"id": id, "readTokenHash": testFileHash, "v": "4", "duration": "3600"}
+}
+
+func TestChunkedUploadWithClientID(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	counted := 0
+	incrementStoredFileCountersFunc = func(int, time.Time) error {
+		counted++
+		return nil
+	}
+	id := clientIDFor(3600, clientIDTail)
+	bodies := chunkBodies(fileChunkBytes, 77)
+	send := func(index int) (int, string) {
+		code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, index, 2, chunkFieldsWithID(id), bodies[index]))
+		return code, string(response)
+	}
+
+	if code, response := send(0); code != http.StatusOK || response != `{"status":"ok"}` {
+		t.Fatalf("slice 0 = %d %s", code, response)
+	}
+	if client.Exists(getFileStoreKey(id), getSecretSeenKey(id)).Val() != 0 {
+		t.Fatal("the record and seen marker must wait for the last slice")
+	}
+	if code, response := send(0); code != http.StatusOK || response != `{"status":"ok"}` {
+		t.Fatalf("a resend of slice 0 = %d %s", code, response)
+	}
+	if code, response := send(1); code != http.StatusOK || response != `{"status":"ok","newId":"`+id+`"}` {
+		t.Fatalf("last slice = %d %s, want newId = the client id", code, response)
+	}
+	if code, response := send(1); code != http.StatusOK || response != `{"status":"ok","newId":"`+id+`"}` {
+		t.Fatalf("a straggler after publication = %d %s, want the same answer", code, response)
+	}
+	if counted != 1 {
+		t.Fatalf("file counters incremented %d times, want 1", counted)
+	}
+	blob := filepath.Join(fileStorageDir, id+".enc")
+	if stored, _ := os.ReadFile(blob); !bytes.Equal(stored, bytes.Join(bodies, nil)) {
+		t.Fatalf("blob is %d bytes, want the chunks in order", len(stored))
+	}
+	var record StoredFile
+	raw, _ := client.Get(getFileStoreKey(id)).Result()
+	_ = json.Unmarshal([]byte(raw), &record)
+	if record.FileUri != blob || record.Version != secretSchemeV3 || record.HashedKey != testFileHash {
+		t.Fatalf("record = %#v", record)
+	}
+	if ttl := client.TTL(getSecretSeenKey(id)).Val(); ttl < 3600*time.Second+secretIDReuseBlock-10*time.Second {
+		t.Fatalf("secretSeen TTL = %s, want duration + 2 days", ttl)
+	}
+
+	otherID := clientIDFor(3600, "GGGGGGGGGGGGGGGGGGGGGG")
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, chunkFieldsWithID(otherID), bodies[1])); code != http.StatusBadRequest {
+		t.Fatalf("the same upload with another id answered %d, want 400", code)
+	}
+}
+
+func TestChunkedUploadWithClientIDFailsFast(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	send := func(uploadID, id string) (int, string) {
+		code, response := apiSaveSecretFile(chunkRequestWithFields(uploadID, 0, 1, chunkFieldsWithID(id), []byte("data")))
+		return code, string(response)
+	}
+
+	client.Set(getSecretSeenKey(id), "1", time.Minute)
+	if code, response := send(testUploadID, id); code != http.StatusOK || response != `{"status":"exists"}` {
+		t.Fatalf("taken id = %d %s, want 200 exists", code, response)
+	}
+	if entries, _ := os.ReadDir(fileStorageDir); len(entries) != 0 {
+		t.Fatalf("a refused upload reserved %d blobs", len(entries))
+	}
+	if client.Exists(getFileUploadKey(testUploadID)).Val() != 0 {
+		t.Fatal("a refused upload left an upload record")
+	}
+
+	farOff := clientIDFor(3600+10*86400, "HHHHHHHHHHHHHHHHHHHHHH")
+	if code, response := send("upload2CCCCCCCCCCCCCCC", farOff); code != http.StatusOK || response != `{"status":"clock"}` {
+		t.Fatalf("far-off marker = %d %s, want 200 clock", code, response)
+	}
+
+	bad := clientIDFor(3600, "II")
+	if code, response := send("upload3CCCCCCCCCCCCCCC", bad); code != http.StatusBadRequest || response != `{"status":"error"}` {
+		t.Fatalf("bad shape = %d %s, want 400 error", code, response)
+	}
+}
+
+func TestChunkedUploadWithClientIDRefusesABlobThatIsAlreadyThere(t *testing.T) {
+	useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	blob := filepath.Join(fileStorageDir, id+".enc")
+	if err := os.WriteFile(blob, []byte("another upload's bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 1, chunkFieldsWithID(id), []byte("data")))
+	if code != http.StatusOK || string(response) != `{"status":"exists"}` {
+		t.Fatalf("blob already there = %d %s, want exists", code, response)
+	}
+	if stored, _ := os.ReadFile(blob); string(stored) != "another upload's bytes" {
+		t.Fatalf("the existing blob was touched: %q", stored)
+	}
+}
+
+func TestChunkedUploadWithClientIDLosesTheClaimAtCompletion(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	bodies := chunkBodies(fileChunkBytes, 5)
+	fields := chunkFieldsWithID(id)
+
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, bodies[0])); code != http.StatusOK {
+		t.Fatalf("slice 0 answered %d", code)
+	}
+	client.Set(getStoreKey(id), "{}", time.Minute)
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, fields, bodies[1]))
+	if code != http.StatusOK || string(response) != `{"status":"exists"}` {
+		t.Fatalf("completion against a taken id = %d %s, want exists", code, response)
+	}
+	if client.Exists(getFileStoreKey(id), getSecretSeenKey(id)).Val() != 0 {
+		t.Fatal("a lost claim wrote a file record or a seen marker")
+	}
+	if _, err := os.Stat(filepath.Join(fileStorageDir, id+".enc")); !os.IsNotExist(err) {
+		t.Fatalf("a lost claim left its blob behind: %v", err)
+	}
+}
+
+func TestChunkedUploadWithClientIDAdoptsAnInterruptedCompletion(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	fields := chunkFieldsWithID(id)
+	publishFileUploadFunc = func(*redis.Client, string, FileUploadRecord) error {
+		return errors.New("redis went away")
+	}
+
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 1, fields, []byte("data"))); code != http.StatusInternalServerError {
+		t.Fatalf("interrupted completion answered %d, want 500", code)
+	}
+	if client.Exists(getFileStoreKey(id), getSecretSeenKey(id)).Val() != 2 {
+		t.Fatal("the record and the seen marker must be written together before publication")
+	}
+
+	publishFileUploadFunc = publishFileUpload
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 1, fields, []byte("data")))
+	if code != http.StatusOK || string(response) != `{"status":"ok","newId":"`+id+`"}` {
+		t.Fatalf("resend after the interruption = %d %s, want the record adopted", code, response)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(fileStorageDir, id+".enc")); string(stored) != "data" {
+		t.Fatalf("adopted blob = %q", stored)
+	}
+}
+
+func TestSecretSeenOutlivesTheClockWindowOfTheLongestAcceptedMarker(t *testing.T) {
+	const dayMs = int64(24 * time.Hour / time.Millisecond)
+	for _, duration := range []int{1, 3600, 86400, 3*86400 + 17, maxDuration} {
+		for hour := 0; hour < 48; hour++ {
+			created := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC).Add(time.Duration(hour) * time.Hour)
+			serverDay := int((created.UnixMilli() + int64(duration)*1000 + dayMs - 1) / dayMs % expiryDays)
+			aheadMarker := (serverDay + 1) % expiryDays
+			if !expiryDayMatches(aheadMarker, created, duration) {
+				t.Fatalf("a marker one day ahead must be accepted at creation (duration %d, hour %d)", duration, hour)
+			}
+
+			gone := created.Add(time.Duration(duration)*time.Second + secretIDReuseBlock + time.Minute)
+			for retry := 1; retry <= maxDuration; retry += 3607 {
+				if expiryDayMatches(aheadMarker, gone, retry) {
+					t.Fatalf("duration %d, hour %d: once secretSeen expired, a save for duration %d still passes the clock check", duration, hour, retry)
+				}
+			}
+		}
+	}
+}
+
+func TestChunkedUploadWithClientIDParallelFirstSlicesAreNotDeclined(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	bodies := chunkBodies(fileChunkBytes, 5)
+	fields := chunkFieldsWithID(id)
+
+	options := *client.Options()
+	first := redis.NewClient(&options)
+	t.Cleanup(func() { _ = first.Close() })
+	var once sync.Once
+	var parallel sync.WaitGroup
+	var parallelCode int
+	var parallelResponse []byte
+	first.WrapProcess(func(process func(redis.Cmder) error) func(redis.Cmder) error {
+		return func(cmd redis.Cmder) error {
+			args := cmd.Args()
+			if cmd.Name() == "set" && len(args) > 1 && args[1] == getFileUploadKey(testUploadID) {
+				once.Do(func() {
+					parallel.Add(1)
+					go func() {
+						defer parallel.Done()
+						parallelCode, parallelResponse = apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, bodies[0]))
+					}()
+					time.Sleep(60 * time.Millisecond)
+				})
+			}
+			return process(cmd)
+		}
+	})
+	fileUploadRedisFunc = func() *redis.Client { return first }
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, bodies[0]))
+	parallel.Wait()
+	if code != http.StatusOK || string(response) != `{"status":"ok"}` {
+		t.Fatalf("the slice that reserved the blob = %d %s, want ok", code, response)
+	}
+	if parallelCode != http.StatusOK || string(parallelResponse) != `{"status":"ok"}` {
+		t.Fatalf("the parallel first slice = %d %s, want ok, never exists", parallelCode, parallelResponse)
+	}
+
+	if code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, fields, bodies[1])); code != http.StatusOK || string(response) != `{"status":"ok","newId":"`+id+`"}` {
+		t.Fatalf("last slice = %d %s, want the id", code, response)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(fileStorageDir, id+".enc")); !bytes.Equal(stored, bytes.Join(bodies, nil)) {
+		t.Fatalf("blob is %d bytes, want the chunks in order", len(stored))
+	}
+	if entries, _ := os.ReadDir(fileStorageDir); len(entries) != 1 {
+		t.Fatalf("storage dir has %d blobs, want 1", len(entries))
+	}
+}
+
+func TestChunkedUploadWithClientIDAnotherUploadOfTheSameIDIsDeclined(t *testing.T) {
+	useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	fields := chunkFieldsWithID(id)
+
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, chunkBodies(fileChunkBytes, 5)[0])); code != http.StatusOK {
+		t.Fatalf("first upload answered %d", code)
+	}
+	code, response := apiSaveSecretFile(chunkRequestWithFields("other1CCCCCCCCCCCCCCCC", 0, 2, fields, chunkBodies(fileChunkBytes, 5)[0]))
+	if code != http.StatusOK || string(response) != `{"status":"exists"}` {
+		t.Fatalf("another upload of a reserved id = %d %s, want exists", code, response)
+	}
+}
+
+func TestChunkedUploadWithClientIDAnswersRetryableOnClaimContention(t *testing.T) {
+	useChunkedUploadStorage(t)
+	claimClientIDFunc = func(*redis.Client, string, string, []byte, time.Duration) (string, error) {
+		return "error", errConsumeMessageContention
+	}
+	id := clientIDFor(3600, clientIDTail)
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 1, chunkFieldsWithID(id), []byte("data")))
+	if code != http.StatusServiceUnavailable || string(response) != `{"status":"retry"}` {
+		t.Fatalf("claim contention = %d %s, want 503 retry", code, response)
+	}
+}
+
+func TestChunkedUploadWithClientIDDoesNotAdoptAnotherUploadsRecord(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	blob := filepath.Join(fileStorageDir, id+".enc")
+	bodies := chunkBodies(fileChunkBytes, 5)
+
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, chunkFieldsWithID(id), bodies[0])); code != http.StatusOK {
+		t.Fatalf("slice 0 answered %d", code)
+	}
+	storeTestFile(t, client, id, StoredFile{Encrypted: true, FileUri: blob, HashedKey: testHashedKey, Version: secretSchemeV3}, time.Minute)
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, chunkFieldsWithID(id), bodies[1]))
+	if code != http.StatusOK || string(response) != `{"status":"exists"}` {
+		t.Fatalf("completion over a record with another hash = %d %s, want exists", code, response)
+	}
+	if _, err := os.Stat(blob); err != nil {
+		t.Fatalf("the other record's blob was removed: %v", err)
+	}
+	var record StoredFile
+	raw, _ := client.Get(getFileStoreKey(id)).Result()
+	_ = json.Unmarshal([]byte(raw), &record)
+	if record.HashedKey != testHashedKey {
+		t.Fatalf("the other record was changed: %#v", record)
 	}
 }

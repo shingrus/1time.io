@@ -17,10 +17,10 @@ function New-OneTimeRandomKey {
     -join (1..20 | ForEach-Object { $alphabet[$random::GetInt32($alphabet.Length)] })
 }
 
-function Get-OneTimeKeys([string]$Passphrase, [string]$RandomKey) {
+function Get-OneTimeKeys([string]$Passphrase, [string]$RandomKey, [string]$Salt = 'onetimelink:v2') {
     $utf8 = [Text.Encoding]::UTF8
     $material = $utf8.GetBytes($Passphrase + $RandomKey)
-    $salt = $utf8.GetBytes('onetimelink:v2')
+    $salt = $utf8.GetBytes($Salt)
     $sha256 = [Security.Cryptography.HashAlgorithmName]::SHA256
     $authBytes = [Security.Cryptography.HKDF]::DeriveKey($sha256, $material, 32, $salt, $utf8.GetBytes('auth'))
     $readToken = [Convert]::ToHexString($authBytes).ToLowerInvariant()
@@ -31,6 +31,21 @@ function Get-OneTimeKeys([string]$Passphrase, [string]$RandomKey) {
         ReadToken     = $readToken
         ReadTokenHash = [Convert]::ToHexString($hashBytes).ToLowerInvariant()
     }
+}
+
+function Get-OneTimeShortId([string]$Token) {
+    $utf8 = [Text.Encoding]::UTF8
+    $sha256 = [Security.Cryptography.HashAlgorithmName]::SHA256
+    $idBytes = [Security.Cryptography.HKDF]::DeriveKey($sha256, $utf8.GetBytes($Token), 16, $utf8.GetBytes('onetimelink:v4'), $utf8.GetBytes('id'))
+    $Token.Substring(22) + (ConvertTo-OneTimeBase64Url $idBytes)
+}
+
+function Test-OneTimeShortLinkInWindow([string]$Token) {
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    $day = $alphabet.IndexOf($Token[22]) * 62 + $alphabet.IndexOf($Token[23])
+    $today = [long][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 86400000)
+    $distance = (($day - $today) % 3968 + 3968) % 3968
+    $distance -le 33 -or $distance -eq 3967
 }
 
 function ConvertTo-OneTimeCiphertext([string]$Text, [byte[]]$AesKey) {
@@ -72,8 +87,11 @@ function ConvertFrom-OneTimeLink([string]$Link) {
     $origin = Get-OneTimeOrigin $Link
     $uri = [Uri]$Link
     $fragment = $uri.Fragment.TrimStart('#')
+    if ($uri.AbsolutePath -ceq '/v/' -and $fragment -cmatch '^[A-Za-z0-9_-]{23}[A-Za-z0-9]\z') {
+        return [pscustomobject]@{ Origin = $origin; Token = $fragment }
+    }
     if ($uri.AbsolutePath -cne '/v/' -or $fragment -cnotmatch '^[A-Za-z0-9_-]{42}\z') {
-        throw 'Not a 1time text link: expected /v/# followed by 42 characters.'
+        throw 'Not a 1time text link: expected /v/# followed by 42 or 24 characters.'
     }
     [pscustomobject]@{ Origin = $origin; RandomKey = $fragment.Substring(0, 20); Id = $fragment.Substring(20) }
 }
@@ -133,8 +151,11 @@ function Read-OneTimeLink {
         [string]$Passphrase = ''
     )
     $parts = ConvertFrom-OneTimeLink $Link
-    $keys = Get-OneTimeKeys $Passphrase $parts.RandomKey
-    $response = Invoke-OneTimeApi $parts.Origin 'get' @{ id = $parts.Id; hashedKey = $keys.ReadToken }
+    $short = [bool]$parts.Token
+    if ($short -and -not (Test-OneTimeShortLinkInWindow $parts.Token)) { throw 'No message: already read, expired or never existed.' }
+    $keys = if ($short) { Get-OneTimeKeys '' ($parts.Token + $Passphrase) 'onetimelink:v4' } else { Get-OneTimeKeys $Passphrase $parts.RandomKey }
+    $id = if ($short) { Get-OneTimeShortId $parts.Token } else { $parts.Id }
+    $response = Invoke-OneTimeApi $parts.Origin 'get' @{ id = $id; hashedKey = $keys.ReadToken }
     switch ($response.status) {
         'ok' {
             [pscustomobject]@{

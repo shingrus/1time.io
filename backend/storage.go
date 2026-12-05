@@ -199,6 +199,20 @@ func isValidStorageID(id string) bool {
 	return isBase64URLOfLen(id, storageIDLen)
 }
 
+const clientIDLen = 24
+
+func isValidClientID(id string) bool {
+	if !isBase64URLOfLen(id, clientIDLen) {
+		return false
+	}
+	_, ok := parseExpiryDay(id[:expiryCodeLen])
+	return ok
+}
+
+func isValidSecretID(id string) bool {
+	return isValidStorageID(id) || isValidClientID(id)
+}
+
 // requestIDLen is longer than storageIDLen so a request id can never equal a secret or file id.
 var requestIDLen = base64.RawURLEncoding.EncodedLen(17)
 
@@ -326,6 +340,7 @@ type FileUpload struct {
 	Views     int    `json:"views"`
 
 	BurnTokenHash string `json:"burnTokenHash,omitempty"`
+	ClientID      string `json:"id,omitempty"`
 }
 
 func (u FileUpload) sameSettings(other FileUpload) bool {
@@ -812,6 +827,7 @@ type SecretRequest struct {
 }
 
 const expiryDays = 3968
+const expiryCodeLen = 2
 const expiryAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 func parseExpiryDay(code string) (int, bool) {
@@ -831,6 +847,48 @@ func expiryDayMatches(clientDay int, now time.Time, duration int) bool {
 	serverDay := int((now.UnixMilli() + int64(duration)*1000 + dayMs - 1) / dayMs % expiryDays)
 	distance := (clientDay - serverDay + expiryDays) % expiryDays
 	return distance <= 1 || distance == expiryDays-1
+}
+
+// Three days: a marker one day ahead is accepted, so the seen marker must outlive the clock window by a day.
+const secretIDReuseBlock = 3 * 24 * time.Hour
+
+func getSecretSeenKey(id string) string {
+	return "secretSeen:" + id
+}
+
+func clientIDTaken(client *redis.Client, id string) (bool, error) {
+	taken, err := client.Exists(getStoreKey(id), getFileStoreKey(id), getSecretSeenKey(id)).Result()
+	return taken > 0, err
+}
+
+func claimClientIDWithClient(client *redis.Client, id, storeKey string, value []byte, ttl time.Duration) (status string, err error) {
+	seenKey := getSecretSeenKey(id)
+	err = watchWithRetry(client, getStoreKey(id), func(tx *redis.Tx) error {
+		taken, existsErr := tx.Exists(getStoreKey(id), getFileStoreKey(id), seenKey).Result()
+		if existsErr != nil {
+			return existsErr
+		}
+		if taken > 0 {
+			status = "exists"
+			return nil
+		}
+
+		if _, txErr := tx.TxPipelined(func(pipe redis.Pipeliner) error {
+			pipe.Set(storeKey, value, ttl)
+			pipe.Set(seenKey, "1", ttl+secretIDReuseBlock)
+			return nil
+		}); txErr != nil {
+			return txErr
+		}
+
+		status = "ok"
+		return nil
+	}, getFileStoreKey(id), seenKey)
+
+	if err != nil {
+		return "error", err
+	}
+	return status, nil
 }
 
 func getRequestKey(id string) string {

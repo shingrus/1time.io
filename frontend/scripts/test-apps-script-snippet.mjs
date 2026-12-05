@@ -4,6 +4,8 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
+import {createShortToken, encryptShortSecretMessage, expiryCode} from '../src/lib/protocol.mjs';
+
 const apiOrigin = process.argv[2];
 const fakeOrigin = 'https://local.test';
 const cli = new URL('../../cli/index.mjs', import.meta.url).pathname;
@@ -190,7 +192,7 @@ check('each random draw calls getUuid three times', () => {
 check('readable source avoids Math.random, Date, Logger and console', () => {
     const readable = source.slice(0, source.indexOf(banner));
     assert.ok(readable.length > 0);
-    for (const forbidden of ['Math.random', 'Date', 'Logger.', 'console.', 'User-Agent', 'ONE_TIME_CONTACT_URL']) assert.ok(!readable.includes(forbidden), forbidden);
+    for (const forbidden of ['Math.random', 'new Date', 'Logger.', 'console.', 'User-Agent', 'ONE_TIME_CONTACT_URL']) assert.ok(!readable.includes(forbidden), forbidden);
 });
 
 check('bundle and banner are present', () => {
@@ -339,6 +341,52 @@ if (apiOrigin) {
         assert.equal(call(context, 'readOneTimeLink', link.replace(apiOrigin, fakeOrigin)).text, text);
     }));
 }
+
+
+const shortVectorToken = 'AbCdEfGhIjKlMnOpQrStUvBa';
+const shortKeysOf = (token, passphrase = '') => call(context, 'oneTimeShortKeys_', token, passphrase);
+
+check('short vector: id and read token without and with a passphrase', () => {
+    const plain = shortKeysOf(shortVectorToken);
+    assert.equal(plain.id, 'Ba2PbF8oDTGswHDoAF9jkS-g');
+    assert.equal(plain.readToken, '93cd872a75f87f25e162e516b450e698381eb831ed5027f93069315c9baa2482');
+    const guarded = shortKeysOf(shortVectorToken, 'correct horse');
+    assert.equal(guarded.id, plain.id);
+    assert.equal(guarded.readToken, 'd417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209');
+});
+
+check('short link parsing', () => {
+    const parts = call(context, 'oneTimeParseLink_', `https://1time.io/v/#${shortVectorToken}`);
+    assert.deepEqual({...parts}, {origin: 'https://1time.io', token: shortVectorToken});
+    for (const bad of [shortVectorToken.slice(0, 23), shortVectorToken + 'A', shortVectorToken.slice(0, 23) + '_', shortVectorToken.slice(0, 23) + '-']) {
+        rejects(() => call(context, 'oneTimeParseLink_', `https://1time.io/v/#${bad}`), /Not a 1time/);
+    }
+});
+
+check('short window: today, 33 days ahead and one day behind pass; 34 ahead and 2 behind do not', () => {
+    const inWindow = (days) => call(context, 'oneTimeShortLinkInWindow_', 'k'.repeat(22) + expiryCode((Math.floor(Date.now() / 86400000) + days) * 86400000, 0));
+    assert.ok(inWindow(0) && inWindow(33) && inWindow(-1));
+    assert.ok(!inWindow(34) && !inWindow(-2));
+});
+
+const shortToken = createShortToken(86400);
+const shortSealed = await encryptShortSecretMessage('short hello', shortToken, 'phrase');
+
+check('short link is read with the derived id and token, with a passphrase prompt on wrong key', () => {
+    const link = `https://1time.io/v/#${shortToken}`;
+    reset([json(200, {status: 'wrong key'})]);
+    rejects(() => call(context, 'readOneTimeLink', link), /Wrong key/);
+    assert.equal(JSON.parse(state.fetches[0].payload).id, shortSealed.id);
+    reset([json(200, {status: 'ok', cryptedMessage: shortSealed.encryptedMessage, viewsLeft: 0, expiresIn: 5})]);
+    assert.equal(call(context, 'readOneTimeLink', link, 'phrase').text, 'short hello');
+    assert.deepEqual(JSON.parse(state.fetches[0].payload), {id: shortSealed.id, hashedKey: shortSealed.hashedKey});
+});
+
+check('short link outside its window is reported without a request', () => {
+    reset();
+    rejects(() => call(context, 'readOneTimeLink', `https://1time.io/v/#${createShortToken(86400, Date.now() - 10 * 86400000)}`), /No message/);
+    assert.equal(state.fetches.length, 0);
+});
 
 if (failed) {
     console.log(`${failed} check(s) failed`);

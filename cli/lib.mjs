@@ -8,10 +8,14 @@ import {
     buildSecretLink,
     decryptSecretBytes,
     decryptSecretMessage,
+    decryptShortSecretBytes,
+    decryptShortSecretMessage,
+    deriveShortLink,
     encryptSecretBytes,
     encryptSecretMessage,
     getRandomString,
     hashSecretKey,
+    isShortLinkInWindow,
     normalizeOrigin,
     parseSecretLink,
 } from './protocol.mjs';
@@ -399,6 +403,11 @@ async function createFileLink({host, filePath, passphrase = '', expiresInSeconds
 
 async function readFileLink({host, link, passphrase = '', outPath, cwd = process.cwd(), fetchImpl}) {
     const parsedLink = parseSecretLink(link, host || ProtocolConstants.defaultHost);
+    const isShort = parsedLink.format === 'short';
+    if (isShort && !isShortLinkInWindow(parsedLink.token)) {
+        throw new Error('This file has already been downloaded or has expired.');
+    }
+    const shortLink = isShort ? await deriveShortLink(parsedLink.token, passphrase) : null;
     const fullSecretKey = `${passphrase}${parsedLink.randomKey}`;
 
     if (outPath) {
@@ -414,7 +423,7 @@ async function readFileLink({host, link, passphrase = '', outPath, cwd = process
         }
     }
 
-    const hashedKey = await hashSecretKey(fullSecretKey);
+    const hashedKey = shortLink ? shortLink.readToken : await hashSecretKey(fullSecretKey);
     const response = await fetchImpl(apiUrl(parsedLink.origin, 'getFile'), {
         method: 'POST',
         headers: {
@@ -422,7 +431,7 @@ async function readFileLink({host, link, passphrase = '', outPath, cwd = process
             'User-Agent': defaultClient.userAgent,
         },
         body: JSON.stringify({
-            id: parsedLink.id,
+            id: shortLink ? shortLink.id : parsedLink.id,
             hashedKey,
         }),
     });
@@ -445,7 +454,10 @@ async function readFileLink({host, link, passphrase = '', outPath, cwd = process
     }
 
     const encryptedBuffer = await response.arrayBuffer();
-    const decryptedBytes = await decryptSecretBytes(new Uint8Array(encryptedBuffer), fullSecretKey);
+    const encryptedBytes = new Uint8Array(encryptedBuffer);
+    const decryptedBytes = shortLink
+        ? await decryptShortSecretBytes(encryptedBytes, parsedLink.token, passphrase)
+        : await decryptSecretBytes(encryptedBytes, fullSecretKey);
     const {meta, fileBytes} = unpackFilePayload(decryptedBytes);
 
     if (outPath) {
@@ -569,13 +581,17 @@ export async function revealSecret({host, link, fetchImpl, client, retryDelayMs 
     assertNotFileLink(link);
 
     const parsedLink = parseSecretLink(link, host || ProtocolConstants.defaultHost);
-    const hashedKey = await hashSecretKey(parsedLink.randomKey);
+    const isShort = parsedLink.format === 'short';
+    if (isShort && !isShortLinkInWindow(parsedLink.token)) {
+        throw new Error('This message has already been read or has expired.');
+    }
+    const shortLink = isShort ? await deriveShortLink(parsedLink.token) : null;
     const data = await postJsonWithExplicitRetry({
         origin: parsedLink.origin,
         path: 'get',
         payload: {
-            id: parsedLink.id,
-            hashedKey,
+            id: shortLink ? shortLink.id : parsedLink.id,
+            hashedKey: shortLink ? shortLink.readToken : await hashSecretKey(parsedLink.randomKey),
         },
         fetchImpl,
         client,
@@ -593,7 +609,9 @@ export async function revealSecret({host, link, fetchImpl, client, retryDelayMs 
         throw new Error('Failed to read secret link');
     }
 
-    const secret = await decryptSecretMessage(data.cryptedMessage, parsedLink.randomKey);
+    const secret = shortLink
+        ? await decryptShortSecretMessage(data.cryptedMessage, parsedLink.token)
+        : await decryptSecretMessage(data.cryptedMessage, parsedLink.randomKey);
     // Older backends omit viewsLeft; treat that as the consumed one-time case.
     return {secret, viewsLeft: typeof data.viewsLeft === 'number' ? data.viewsLeft : 0};
 }

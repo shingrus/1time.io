@@ -6,7 +6,13 @@ import {
     hashSecretKey,
     postJson,
 } from '../lib/util.js';
-import {ProtocolConstants, isValidLinkToken} from '../lib/protocol.mjs';
+import {
+    ProtocolConstants,
+    deriveShortLink,
+    getLinkFormat,
+    isShortLinkInWindow,
+    shortHkdfSalt,
+} from '../lib/protocol.mjs';
 
 // A read may only be retried when our backend explicitly reports contention
 // (503 + {"status":"retry"}). Anything else — including a bare proxy 503 — may
@@ -46,8 +52,10 @@ if (form) {
     const linkBody = isAnswerLink ? linkKey.slice(2) : linkKey;
     const requestKeyLen = keyLen + 2;
     const isAnswerRead = isAnswerLink && linkBody.length === requestKeyLen + keyLen + ProtocolConstants.storageIdLen + 1 && /^[A-Za-z0-9_-]+$/.test(linkBody);
-    const linkIsBroken = isAnswerLink ? !isAnswerRead : !isValidLinkToken(linkKey);
-    if (linkIsBroken) {
+    const isShortLink = !isAnswerLink && getLinkFormat(linkKey) === 'short';
+    const linkIsBroken = isAnswerLink ? !isAnswerRead : getLinkFormat(linkKey) === null;
+    const linkIsGone = isShortLink && !isShortLinkInWindow(linkKey);
+    if (linkIsBroken || linkIsGone) {
         qrToggle.disabled = true;
     }
 
@@ -60,9 +68,9 @@ if (form) {
     // Decided at load, not on click. The fragment is already in hand, so the
     // confirm gate has nothing to protect here — no request will ever be made —
     // and "Someone sent you a secret" is a claim a nameless fragment cannot back.
-    if (linkIsBroken) {
+    if (linkIsBroken || linkIsGone) {
         qrAction.toggleAttribute('hidden', true);
-        showOnly(brokenLinkSection);
+        showOnly(linkIsBroken ? brokenLinkSection : noMessageSection);
     }
 
     const setLoading = (loading: boolean) => {
@@ -155,16 +163,25 @@ if (form) {
         // A fragment that is not exactly randomKeyLen + storageIdLen base64url
         // characters cannot name a secret, so this is a cut or mangled link, not
         // a consumed one. Reporting it as "gone" was both wrong and unactionable.
-        if (linkIsBroken) {
+        if (linkIsBroken || linkIsGone) {
             qrAction.toggleAttribute('hidden', true);
-            showOnly(brokenLinkSection);
+            showOnly(linkIsBroken ? brokenLinkSection : noMessageSection);
             return;
         }
         setLoading(true);
 
+        const shortLink = isShortLink ? await deriveShortLink(linkKey, secretKeyInput.value).catch(() => null) : null;
+        if (isShortLink && !shortLink) {
+            setLoading(false);
+            return;
+        }
+
         const randomKey = linkBody.slice(0, isAnswerRead ? requestKeyLen : Constants.randomKeyLen);
-        const id = linkBody.slice(isAnswerRead ? requestKeyLen + keyLen : Constants.randomKeyLen);
+        const id = shortLink ? shortLink.id : linkBody.slice(isAnswerRead ? requestKeyLen + keyLen : Constants.randomKeyLen);
         const fullSecretKey = isAnswerRead ? randomKey : secretKeyInput.value + randomKey;
+        const decrypt = (ciphertext: string) => shortLink
+            ? decryptSecretMessage(ciphertext, linkKey + secretKeyInput.value, shortHkdfSalt)
+            : decryptSecretMessage(ciphertext, fullSecretKey);
         const readKey = isAnswerRead ? linkBody.slice(requestKeyLen, requestKeyLen + keyLen) : fullSecretKey;
         const forgetRequest = () => {
             if (!isAnswerRead) return;
@@ -181,7 +198,7 @@ if (form) {
         try {
             const copy = freshCopy(localStorage.getItem(keptKey));
             if (copy) {
-                const message = await decryptSecretMessage(copy, fullSecretKey);
+                const message = await decrypt(copy);
                 localStorage.removeItem(keptKey);
                 showDecrypted(message, 0, 0);
                 setLoading(false);
@@ -193,7 +210,7 @@ if (form) {
         }
 
         try {
-            const hashedKey = await hashSecretKey(readKey);
+            const hashedKey = shortLink ? shortLink.readToken : await hashSecretKey(readKey);
             // Our backend answers 503 + {"status":"retry"} when a concurrent read
             // holds the record's Redis lock; that body is the only proof the read
             // was rejected before consuming anything. A bare 503 from a proxy/CDN
@@ -216,7 +233,7 @@ if (form) {
             if (data.status === 'ok' && typeof data.cryptedMessage === 'string' && data.cryptedMessage.length > 0) {
                 let message;
                 try {
-                    message = await decryptSecretMessage(data.cryptedMessage, fullSecretKey);
+                    message = await decrypt(data.cryptedMessage);
                 } catch (err) {
                     if (!isAnswerRead) throw err;
                     forgetRequest();
