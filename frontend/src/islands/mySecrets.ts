@@ -116,6 +116,10 @@ async function updateStatuses(
     }
 }
 
+document.querySelector('[data-teams-link]')?.addEventListener('click', () => {
+    fetch('/pv?e=teams-my-secrets', {keepalive: true, credentials: 'omit'}).catch(() => {});
+});
+
 const listEl = document.querySelector<HTMLUListElement>('[data-my-secrets-list]');
 const emptyEl = document.querySelector<HTMLElement>('[data-my-secrets-empty]');
 const loadingEl = document.querySelector<HTMLElement>('[data-my-secrets-loading]');

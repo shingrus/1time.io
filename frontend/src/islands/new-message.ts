@@ -1,6 +1,16 @@
 import {createSecretLink} from '../lib/util.js';
 import {showLinkReady} from './show-link-ready.js';
 
+const extNews = document.querySelector<HTMLElement>('[data-ext-news]');
+const ua = navigator.userAgent;
+if (extNews && /Chrome\//.test(ua) && !/Android|Mobi|iPhone|iPad|iPod|OPR|YaBrowser|SamsungBrowser/i.test(ua)) {
+    extNews.hidden = false;
+    document.querySelector<HTMLElement>('[data-request-news]')!.hidden = true;
+    extNews.querySelector('a')!.addEventListener('click', () => {
+        fetch('/pv?e=ext-news', {keepalive: true, credentials: 'omit'}).catch(() => {});
+    });
+}
+
 const form = document.querySelector<HTMLFormElement>('#new-message-form');
 if (form) {
     const textarea = form.querySelector<HTMLTextAreaElement>('#secretMessage')!;

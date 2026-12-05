@@ -1,0 +1,52 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import InlineCss from '../../components/InlineCss.astro';
+
+const title = '1time.io for teams';
+const description = 'Your own one-time links for your company, on your domain. $49 per month for the whole company.';
+---
+<BaseLayout
+    title={title}
+    description={description}
+    canonical="/teams/"
+    robots="noindex, nofollow"
+>
+    <InlineCss slot="head" name="about" />
+    <style is:inline slot="head">.about-page-dark .about-section p,.about-page-dark .about-section li{color:var(--text)}</style>
+
+    <div class="about-page about-page-dark">
+        <h1>1time.io for teams</h1>
+        <p class="subtitle">Your own one-time links for your company, on your domain.</p>
+        <div class="about-section">
+            <p><a class="btn btn-primary" href="mailto:info@1time.io?subject=1time.io%20for%20teams">Email us</a></p>
+        </div>
+
+        <div class="about-section">
+            <h2>What you get</h2>
+            <ul>
+                <li>Your domain: links.yourcompany.com</li>
+                <li>Your logo and colours</li>
+                <li>A log of when each link was opened</li>
+                <li>Only your staff can create links</li>
+                <li>Monthly invoice</li>
+            </ul>
+        </div>
+
+        <div class="about-section">
+            <h2>Price</h2>
+            <p>$49 per month for the whole company. No per-user pricing.</p>
+        </div>
+
+        <div class="about-section">
+            <h2>How to start</h2>
+            <p>We are setting this up for the first companies now.</p>
+            <p>Email info@1time.io with your company name, and we will set it up for you first.</p>
+            <p><a class="btn btn-primary" href="mailto:info@1time.io?subject=1time.io%20for%20teams">Email us</a></p>
+        </div>
+
+        <div class="about-section">
+            <p>Same encryption as the free tool: the key stays in the link, never on our server.</p>
+            <p>The free tool stays free.</p>
+        </div>
+    </div>
+</BaseLayout>
