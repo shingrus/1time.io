@@ -55,6 +55,11 @@
   border-radius: 50%;
 }
 
+.about-page-dark .about-section p,
+.about-page-dark .about-section li {
+  color: var(--text);
+}
+
 .step-list {
   counter-reset: step;
 }

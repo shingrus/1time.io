@@ -1,6 +1,6 @@
 ---
 import {linkReadyData, ui, type Lang} from '../lib/i18n.js';
-import {chromeStoreUrl} from '../lib/siteConfig.js';
+import {isSelfHosted} from '../lib/siteConfig.js';
 
 const {lang = 'en', kind = 'secret'} = Astro.props as {lang?: Lang; kind?: 'secret' | 'file'};
 const t = ui[lang];
@@ -61,7 +61,7 @@ const t = ui[lang];
             <button class="btn btn-secondary btn-sm" type="button" data-reset>
                 <span><span data-reset-label>{t.sendAnother}</span><kbd class="btn-kbd" data-reset-hint aria-hidden="true" hidden>↵</kbd></span>
             </button>
-            {lang === 'en' && <a class="link-inline-action" href={chromeStoreUrl} target="_blank" rel="noopener" data-extension-link hidden>Get the Chrome extension</a>}
+            {lang === 'en' && !isSelfHosted() && <a class="link-inline-action" href="/teams/" target="_blank" rel="noopener" data-teams-link hidden>1time.io for teams: your own domain, $49/month</a>}
         </nav>
 
         <div class="link-warning" role="note">

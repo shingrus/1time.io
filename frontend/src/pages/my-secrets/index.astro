@@ -57,6 +57,8 @@ const description = 'Track the one-time secrets you created in this browser.';
             <p>No secrets yet.</p>
             <a class="btn btn-primary" href="/">Create a one-time secret</a>
         </div>
+
+        {!selfHosted && <p class="form-help whats-new"><a href="/teams/" data-teams-link>1time.io for teams: your own domain, $49/month</a></p>}
     </section>
 
     <script>

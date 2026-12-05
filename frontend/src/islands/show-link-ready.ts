@@ -84,17 +84,16 @@ export async function showLinkReady(
         }
     })();
 
-    const extensionLink = clone.querySelector<HTMLAnchorElement>('[data-extension-link]');
-    const ua = navigator.userAgent;
-    if (extensionLink && !text.share && !isSelfHosted()
-        && /Chrome\//.test(ua) && !/Android|Mobi|iPhone|iPad|iPod|OPR|YaBrowser|SamsungBrowser/i.test(ua)) {
+    const teamsLink = clone.querySelector<HTMLAnchorElement>('[data-teams-link]');
+    const isDesktop = !/Android|Mobi|iPhone|iPad|iPod/i.test(navigator.userAgent) && !matchMedia('(pointer: coarse)').matches;
+    if (teamsLink && isDesktop && !text.share && !isSelfHosted()) {
         void (async () => {
             try {
                 const {loadSecrets} = await import('../lib/mySecrets.js');
                 if (!loadSecrets().some((entry) => entry.id !== secretId)) return;
-                extensionLink.hidden = false;
-                extensionLink.addEventListener('click', () => {
-                    fetch('/pv?e=ext-link', {keepalive: true, credentials: 'omit'}).catch(() => {});
+                teamsLink.hidden = false;
+                teamsLink.addEventListener('click', () => {
+                    fetch('/pv?e=teams', {keepalive: true, credentials: 'omit'}).catch(() => {});
                 });
             } catch {
                 // Not knowing the history just keeps the link hidden.
