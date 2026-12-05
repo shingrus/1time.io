@@ -11,7 +11,9 @@ const title = '1time for Developers — One-Time Secret API and Protocol Spec';
 const description = 'Build encrypted one-time secret and file links into your app. Zero-knowledge protocol spec, HTTP API, limits and test vectors. No API key, no signup.';
 const appsScriptUsage = `const link = createOneTimeLink('my secret', {expiresInSeconds: 3600});
 const secret = readOneTimeLink(link).text;`;
-const lastUpdated = '2026-11-30';
+const requestWaitUsage = `KEY=$(npx -y @1time/cli request --wait --note "Stripe test key")`;
+const mcpConfig = `{"mcpServers": {"1time": {"command": "npx", "args": ["-y", "@1time/cli", "mcp"]}}}`;
+const lastUpdated = '2026-12-04';
 const jsonLd = [
     {
         '@context': 'https://schema.org',
@@ -79,6 +81,24 @@ const jsonLd = [
                 </div>
                 <pre><code id="agent-spec">{agentSpec}</code></pre>
             </div>
+
+            <h2>Let your script or agent ask a person for a credential</h2>
+            <p>A script or AI agent that needs a password or API key from a person creates a request link. The person types the secret into it; only the requester can read the answer, once. With the <a href="https://www.npmjs.com/package/@1time/cli" target="_blank" rel="noopener noreferrer">CLI</a> (Node.js 20+):</p>
+            <div class="dev-code">
+                <div class="dev-code-bar">
+                    <span>shell</span>
+                </div>
+                <pre><code>{requestWaitUsage}</code></pre>
+            </div>
+            <p>The request link goes to stderr; send it to the person. The command checks every 30 seconds at first, less often later, and prints only the answer on stdout. It fails when the request expires (1 day by default, 7 at most); Ctrl-C cancels it. Without <code>--wait</code> it prints the request link and a private answer link for <code>1time read</code>.</p>
+            <p>For AI agents the same package is an MCP server over stdio:</p>
+            <div class="dev-code">
+                <div class="dev-code-bar">
+                    <span>MCP config</span>
+                </div>
+                <pre><code>{mcpConfig}</code></pre>
+            </div>
+            <p>Tools: <code>send_secret</code>, <code>request_secret</code>, <code>collect_answer</code>, <code>read_secret</code>. A secret the agent receives is saved to a local owner-only file and the agent gets only the path, so the plaintext does not pass through the AI provider; <code>--return-plaintext</code> is the opt-in to show it to the model. A secret sent with <code>send_secret</code> has already been seen by the model.</p>
 
             <h2>PowerShell: ready-made client</h2>
             <p>A tested script for creating and reading one-time text links, using only what ships with PowerShell 7.2 or later. Windows PowerShell 5.1 is not supported: it has no AES-GCM. Save it as <code>1time.ps1</code>, set your contact URL at the top, then:</p>
