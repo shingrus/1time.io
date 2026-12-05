@@ -1,6 +1,8 @@
 import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, basename, resolve} from 'node:path';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
 import {Readable} from 'node:stream';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1816,4 +1818,99 @@ test('createSecretRequest rejects an invalid duration before any fetch', async (
         );
     }
     assert.equal(calls, 0);
+});
+
+test('read of a file link fails before any fetch', async () => {
+    let calls = 0;
+    const stderr = createWritableCapture();
+    const exitCode = await run(['read', `https://1time.io/f/#${'a'.repeat(42)}`], {
+        stdout: createWritableCapture().stream,
+        stderr: stderr.stream,
+        fetchImpl: async () => {
+            calls++;
+            return jsonResponse({status: 'no message'});
+        },
+    });
+
+    assert.equal(exitCode, 1);
+    assert.equal(stderr.getOutput(), 'This is a file link. Use "1time read-file" for it.\n');
+    assert.equal(calls, 0);
+    await assert.rejects(revealSecret({link: `/f/${'a'.repeat(42)}`, fetchImpl: async () => {
+        calls++;
+    }}), {message: 'This is a file link. Use "1time read-file" for it.'});
+    assert.equal(calls, 0);
+});
+
+test('request --wait tries the read again after a 429', async () => {
+    const server = createRequestServer();
+    const clock = createClock();
+    const stderr = createWritableCapture();
+    const stdout = createWritableCapture();
+    const events = [];
+    let getCalls = 0;
+    clock.onSleep = async (count) => {
+        events.push('sleep');
+        if (count === 1) {
+            await server.answer(/(https:\/\/\S+\/r\/#\S+)/.exec(stderr.getOutput())[1], 'after 429');
+        }
+    };
+    const limitedOnce = async (url, options) => {
+        if (new URL(url).pathname === '/api/get') {
+            events.push('get');
+            if (++getCalls === 1) {
+                return new Response('', {status: 429});
+            }
+        }
+        return server.fetchImpl(url, options);
+    };
+
+    const exitCode = await run(['request', '--host', requestHost, '--wait'], {
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        fetchImpl: limitedOnce,
+        sleep: clock.sleep,
+        now: clock.now,
+        retryDelayMs: 0,
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(stdout.getOutput(), 'after 429\n');
+    assert.deepEqual(events, ['sleep', 'get', 'sleep', 'get']);
+    assert.ok(clock.sleeps.every((ms) => ms >= 30000));
+});
+
+test('a large secret reaches a slow reader on a pipe in full', async () => {
+    const secret = 'x'.repeat(1_000_000);
+    let secretMessage;
+    const link = await createSecretLink({
+        host: 'http://127.0.0.1',
+        secret,
+        fetchImpl: async (_url, options) => {
+            secretMessage = JSON.parse(options.body).secretMessage;
+            return {ok: true, json: async () => ({status: 'ok', newId: 'abcdefghijklmnopqrstuv'})};
+        },
+    });
+    const httpServer = createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({status: 'ok', cryptedMessage: secretMessage, viewsLeft: 0}));
+        });
+    });
+    await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const {port} = httpServer.address();
+
+    try {
+        const child = spawn(process.execPath, [new URL('./index.mjs', import.meta.url).pathname, 'read', link.split('#')[1], '--host', `http://127.0.0.1:${port}`], {stdio: ['ignore', 'pipe', 'ignore']});
+        const closed = new Promise((resolve) => child.on('close', resolve));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const chunks = [];
+        child.stdout.on('data', (chunk) => chunks.push(chunk));
+        const exitCode = await closed;
+
+        assert.equal(exitCode, 0);
+        assert.equal(Buffer.concat(chunks).length, secret.length + 1);
+    } finally {
+        httpServer.close();
+    }
 });

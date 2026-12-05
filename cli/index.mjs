@@ -14,5 +14,11 @@ if (process.argv[2] === 'request' && process.argv.includes('--wait')) {
     }
 }
 
+const flushed = (stream) => new Promise((resolve) => {
+    stream.on('error', resolve);
+    stream.write('', resolve);
+});
+
 const exitCode = await run(undefined, {signal: controller.signal});
+await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
 process.exit(exitCode);

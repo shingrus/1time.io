@@ -760,3 +760,86 @@ test('a cancelled collect_answer does not leave the request busy', async () => {
     server.stdin.end();
     await server.done;
 });
+
+function delayedGet(fetchImpl, started) {
+    return async (url, options) => {
+        if (new URL(url).pathname === '/api/get') {
+            started();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+        return fetchImpl(url, options);
+    };
+}
+
+function createGetSignal() {
+    let started;
+    const promise = new Promise((resolve) => {
+        started = resolve;
+    });
+    return {promise, started};
+}
+
+const savedPath = (response) => /^Secret saved to (.+) \(owner-only file\)/.exec(response.result.content[0].text)[1];
+
+test('cancelling read_secret during the destructive read still delivers the result', async () => {
+    const {link, encryptedMessage} = await createOrdinaryLink();
+    const signal = createGetSignal();
+    const outDir = join(await mkdtemp(join(tmpdir(), '1time-test-')), 'out');
+    const server = startServer({outDir, fetchImpl: delayedGet(async () => jsonResponse({status: 'ok', cryptedMessage: encryptedMessage, viewsLeft: 0}), signal.started)});
+    server.send({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'read_secret', arguments: {link}}});
+    await signal.promise;
+    server.send({jsonrpc: '2.0', method: 'notifications/cancelled', params: {requestId: 1}});
+    const response = await server.waitFor(1);
+
+    assert.equal(response.result.isError, false);
+    assert.equal(await readFile(savedPath(response), 'utf8'), 'ordinary text');
+    server.stdin.end();
+    await server.done;
+});
+
+test('cancelling collect_answer during the destructive read still delivers the result', async () => {
+    const backend = createFakeServer();
+    const signal = createGetSignal();
+    const outDir = join(await mkdtemp(join(tmpdir(), '1time-test-')), 'out');
+    const server = startServer({outDir, fetchImpl: delayedGet(backend.fetchImpl, signal.started), sleep: async () => {}});
+    server.send({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'request_secret', arguments: {}}});
+    const lines = (await server.waitFor(1)).result.content[0].text.split('\n');
+    const requestId = lines[1].replace('request_id: ', '');
+    await backend.answer(lines[0].split(': ').slice(1).join(': '), 'committed answer');
+
+    server.send({jsonrpc: '2.0', id: 2, method: 'tools/call', params: {name: 'collect_answer', arguments: {request_id: requestId}}});
+    await signal.promise;
+    server.send({jsonrpc: '2.0', method: 'notifications/cancelled', params: {requestId: 2}});
+    const response = await server.waitFor(2);
+    assert.equal(await readFile(savedPath(response), 'utf8'), 'committed answer');
+
+    server.send({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'collect_answer', arguments: {request_id: requestId}}});
+    assert.match((await server.waitFor(3)).result.content[0].text, /^Unknown request_id/);
+    server.stdin.end();
+    await server.done;
+});
+
+test('ending stdin waits for a committed read to finish writing its file', async () => {
+    const {link, encryptedMessage} = await createOrdinaryLink();
+    const signal = createGetSignal();
+    const outDir = join(await mkdtemp(join(tmpdir(), '1time-test-')), 'out');
+    const server = startServer({outDir, fetchImpl: delayedGet(async () => jsonResponse({status: 'ok', cryptedMessage: encryptedMessage, viewsLeft: 0}), signal.started)});
+    server.send({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'read_secret', arguments: {link}}});
+    await signal.promise;
+    server.stdin.end();
+    await server.done;
+
+    const [file] = await readdir(outDir);
+    assert.equal(await readFile(join(outDir, file), 'utf8'), 'ordinary text');
+    assert.equal(server.parsed().some((message) => message.id === 1), false);
+});
+
+test('read_secret refuses a file link before creating a file or fetching', async () => {
+    const harness = await createHarness();
+    const result = await harness.tool('read_secret', {link: `${host}/f/#${'a'.repeat(42)}`});
+
+    assert.equal(result.isError, true);
+    assert.equal(resultText(result), 'This is a file link. Use "1time read-file" for it.');
+    assert.equal(harness.backend.calls.length, 0);
+    await assert.rejects(readdir(harness.outDir), {code: 'ENOENT'});
+});

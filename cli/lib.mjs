@@ -536,11 +536,27 @@ async function readAnswer({answerLink, fetchImpl, client, retryDelayMs = request
     return {secret: await decryptSecretMessage(data.cryptedMessage, answerLink.requestKey), viewsLeft: 0};
 }
 
+function assertNotFileLink(link) {
+    const trimmed = String(link || '').trim();
+    let path = trimmed;
+    if (trimmed.includes('://')) {
+        try {
+            path = new URL(trimmed).pathname;
+        } catch {
+            return;
+        }
+    }
+    if (path.startsWith('/f/')) {
+        throw new Error('This is a file link. Use "1time read-file" for it.');
+    }
+}
+
 export function parseReadableLink(link, host) {
     const answerLink = parseAnswerLink(link, host);
     if (answerLink) {
         return {origin: answerLink.origin};
     }
+    assertNotFileLink(link);
 
     return {origin: parseSecretLink(link, host || ProtocolConstants.defaultHost).origin};
 }
@@ -550,6 +566,7 @@ export async function revealSecret({host, link, fetchImpl, client, retryDelayMs 
     if (answerLink) {
         return readAnswer({answerLink, fetchImpl, client, retryDelayMs});
     }
+    assertNotFileLink(link);
 
     const parsedLink = parseSecretLink(link, host || ProtocolConstants.defaultHost);
     const hashedKey = await hashSecretKey(parsedLink.randomKey);
@@ -713,6 +730,12 @@ export async function waitForAnswer({request, fetchImpl, client, sleep = abortab
                 const {secret} = await readAnswer({answerLink: request, fetchImpl, client, retryDelayMs});
                 return {secret};
             } catch (error) {
+                if (error.status === 429) {
+                    if (now() >= request.expiresAt) {
+                        throw codedError('REQUEST_EXPIRED', 'The request expired without an answer.');
+                    }
+                    continue;
+                }
                 throw codedError('ANSWER_UNREADABLE', `The answer arrived but could not be read (${error.message}). It cannot be recovered; ask for it again with a new request.`);
             }
         }

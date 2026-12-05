@@ -45,6 +45,7 @@ function toolText(text) {
     return {content: [{type: 'text', text}], isError: false};
 }
 
+const isCancelled = (call) => call.signal.aborted && !call.committed;
 const abortError = () => Object.assign(new Error('Aborted'), {code: 'ABORTED'});
 
 function buildTools(returnPlaintext) {
@@ -187,8 +188,9 @@ export function createMcpServer({
         }
     }
 
-    async function deliverSecret(readSecret, {withViews}) {
+    async function deliverSecret(readSecret, call, {withViews}) {
         if (returnPlaintext) {
+            call.committed = true;
             return {result: toolText((await readSecret()).secret), consumed: true};
         }
 
@@ -200,6 +202,12 @@ export function createMcpServer({
         }
 
         try {
+            if (call.signal.aborted) {
+                await file.handle.close();
+                await rm(file.path, {force: true});
+                throw abortError();
+            }
+            call.committed = true;
             let received;
             try {
                 received = await readSecret();
@@ -257,7 +265,8 @@ export function createMcpServer({
 
     const unknownRequest = () => toolError('Unknown request_id. Requests are kept only while this server process runs.');
 
-    async function collectOnce(requestId, entry, signal) {
+    async function collectOnce(requestId, entry, call) {
+        const {signal} = call;
         if (pending.get(requestId) !== entry) {
             return unknownRequest();
         }
@@ -300,6 +309,7 @@ export function createMcpServer({
         try {
             const {result, consumed} = await deliverSecret(
                 () => revealSecret({host: origin, link: request.answerLink, fetchImpl, client, retryDelayMs}),
+                call,
                 {withViews: false},
             );
             if (consumed) {
@@ -315,7 +325,7 @@ export function createMcpServer({
         }
     }
 
-    function collectAnswer(args, signal) {
+    function collectAnswer(args, call) {
         const requestId = args.request_id;
         const entry = pending.get(requestId);
         if (!entry) {
@@ -326,18 +336,18 @@ export function createMcpServer({
         }
         entry.busy = true;
 
-        return collectOnce(requestId, entry, signal).finally(() => {
+        return collectOnce(requestId, entry, call).finally(() => {
             entry.busy = false;
         });
     }
 
-    async function readSecretLink(args) {
+    async function readSecretLink(args, call) {
         const link = parseReadableLink(args.link, origin);
         if (link.origin !== origin) {
             return toolError(`This server reads links from ${origin} only.`);
         }
 
-        return (await deliverSecret(() => revealSecret({host: origin, link: args.link, fetchImpl, client, retryDelayMs}), {withViews: true})).result;
+        return (await deliverSecret(() => revealSecret({host: origin, link: args.link, fetchImpl, client, retryDelayMs}), call, {withViews: true})).result;
     }
 
     const handlers = {
@@ -347,7 +357,7 @@ export function createMcpServer({
         read_secret: readSecretLink,
     };
 
-    async function callTool(params, signal) {
+    async function callTool(params, call) {
         const tool = tools.find((candidate) => candidate.name === params.name);
         if (!tool) {
             return {error: [-32602, `Unknown tool: ${params.name}`]};
@@ -363,9 +373,9 @@ export function createMcpServer({
         }
 
         try {
-            return {result: await handlers[tool.name](args, signal)};
+            return {result: await handlers[tool.name](args, call)};
         } catch (error) {
-            if (signal.aborted) {
+            if (isCancelled(call)) {
                 return null;
             }
             return {result: toolError(error.message)};
@@ -382,7 +392,7 @@ export function createMcpServer({
 
     const methodNotFound = {error: [-32601, 'Method not found']};
 
-    async function dispatch(method, params, modern, signal) {
+    async function dispatch(method, params, modern, call) {
         switch (method) {
             case 'initialize': {
                 if (modern) {
@@ -406,13 +416,14 @@ export function createMcpServer({
                 if (typeof params.name !== 'string') {
                     return {error: [-32602, 'Invalid params']};
                 }
-                return callTool(params, signal);
+                return callTool(params, call);
             default:
                 return methodNotFound;
         }
     }
 
-    async function handleMessage(message, {signal = new AbortController().signal} = {}) {
+    async function handleMessage(message, options = {}) {
+        const call = options.call ?? {signal: options.signal ?? new AbortController().signal, committed: false};
         if (!isPlainObject(message)) {
             return rpcError(null, -32600, 'Invalid Request');
         }
@@ -437,12 +448,12 @@ export function createMcpServer({
 
         let outcome;
         try {
-            outcome = await dispatch(message.method, params, modern, signal);
+            outcome = await dispatch(message.method, params, modern, call);
         } catch {
-            return signal.aborted ? null : rpcError(id, -32603, 'Internal error');
+            return isCancelled(call) ? null : rpcError(id, -32603, 'Internal error');
         }
 
-        if (!outcome || signal.aborted) {
+        if (!outcome || isCancelled(call)) {
             return null;
         }
         if (outcome.error) {
@@ -488,23 +499,31 @@ export async function runMcpServer({stdin, stdout, stderr, ...options}) {
         if (isPlainObject(message) && message.method === 'notifications/cancelled' && !('id' in message)) {
             const requestId = message.params?.requestId;
             if (isValidId(requestId)) {
-                inflight.get(inflightKey(requestId))?.abort();
+                const target = inflight.get(inflightKey(requestId));
+                if (target && !target.call.committed) {
+                    target.controller.abort();
+                }
             }
             return;
         }
 
         const controller = new AbortController();
+        const call = {signal: controller.signal, committed: false};
         const key = isPlainObject(message) && isValidId(message.id) ? inflightKey(message.id) : null;
+        const entry = {controller, call};
         if (key) {
-            inflight.set(key, controller);
+            inflight.set(key, entry);
         }
-        try {
-            send(await server.handleMessage(message, {signal: controller.signal}));
-        } finally {
-            if (key && inflight.get(key) === controller) {
-                inflight.delete(key);
+        entry.done = (async () => {
+            try {
+                send(await server.handleMessage(message, {call}));
+            } finally {
+                if (key && inflight.get(key) === entry) {
+                    inflight.delete(key);
+                }
             }
-        }
+        })();
+        await entry.done;
     };
 
     const lines = createInterface({input: stdin, crlfDelay: Infinity});
@@ -516,7 +535,13 @@ export async function runMcpServer({stdin, stdout, stderr, ...options}) {
 
     await new Promise((resolveClosed) => lines.once('close', resolveClosed));
     closed = true;
-    for (const controller of inflight.values()) {
-        controller.abort();
+    const committed = [];
+    for (const entry of inflight.values()) {
+        if (entry.call.committed) {
+            committed.push(entry.done);
+        } else {
+            entry.controller.abort();
+        }
     }
+    await Promise.allSettled(committed);
 }
