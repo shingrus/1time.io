@@ -1,6 +1,6 @@
 # Short link format (spec)
 
-Status: draft for review. Nothing here is implemented.
+Status: step 1 (read everywhere) implemented on `research/post-quantum`; steps 2 and 3 not started.
 
 ## Goal
 
@@ -55,8 +55,8 @@ HKDF-SHA256, salt `onetimelink:v4`. Input text is UTF-8 encoded, as today.
 ## Save
 
 `POST /api/saveSecret` gains two fields: `id` and `v: 4`. `POST /api/saveFile`
-gains an `id` field (multipart and chunked). No new endpoint, so the Cloudflare
-`/api/*` allowlist is unchanged.
+needs `id` and `v=4` (multipart and chunked). `id` without `v: 4` answers `error`.
+No new endpoint, so the Cloudflare `/api/*` allowlist is unchanged.
 
 For a save that carries `id`, the server:
 
@@ -69,10 +69,21 @@ For a save that carries `id`, the server:
    `secretSeen:<id>` together.
 4. Answers `ok` with `newId` equal to the id.
 
+When another request holds the claim at the same moment, the server answers
+`503 {"status":"retry"}` and the client repeats the request.
+
+Chunked uploads: `exists` and `clock` are HTTP 200 without `newId`. The clock is
+checked when the upload starts and again at completion, because the record's
+lifetime starts there. The id is claimed at completion. A lost claim or a failed
+clock check removes the blob and the upload record, so a resend of any slice
+answers `exists` or `clock`. A request already in flight during the
+removal can still get one `500`.
+
 `secretSeen:<id>` lives for `duration + 3 days`. It is never deleted on read,
 burn or expiry of the secret.
 
-On `exists` the client makes a fresh key and retries. On `clock` it tells the
+On `exists` the client makes a fresh key and retries. A sender whose first
+response was lost gets `exists` for its own save and must retry with a fresh token. On `clock` it tells the
 user to check the device clock, as the request page does.
 
 A save without `id` takes the old path with a server-generated 22-character id.
@@ -139,9 +150,13 @@ AES-256-GCM, but the strength is that of the key in the link.
 
 ## Rollout
 
-1. **Read everywhere.** Server accepts `id` saves. Web pages, CLI, extension and
-   Zapier app read both formats. Every sender still creates old links.
-2. **Two weeks later:** the website creates new links.
+1. **Read everywhere.** Server accepts `id` saves. Web pages and CLI read both
+   formats. The extension and Zapier app only create links and have no read path,
+   so nothing changes there until step 3. Every sender still creates old links.
+2. **Two weeks later:** the website creates new links. `show-link-ready.ts` must
+   derive the id for short links. The log analysis and the Sheets export must
+   learn the new answer sizes (31-byte `exists`, 50-byte `ok` with a 24-character
+   id).
 3. **After that:** CLI, extension and Zapier create new links. `agent-spec.md`,
    `llms.txt`, `/developers`, AGENTS.md and the HKDF and quantum blog posts
    describe the new format and carry the corrected strength claims.
@@ -159,9 +174,5 @@ both the Go and the Node tests, next to `TestInteropVectorFromProtocolMjs`.
 
 ## Open points
 
-- New save statuses must keep the response sizes the log analysis and the Redis
-  exporter rely on (`clock` was made the same 30 bytes as `error` for requests).
 - How to measure adoption of the new format: a Redis counter per save scheme, or
   nothing.
-- Chunked uploads: whether the id is claimed with the first slice or only when
-  the upload completes.

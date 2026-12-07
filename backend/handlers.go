@@ -172,6 +172,7 @@ var (
 	requestNotesFunc                = requestNotes
 	fileUploadRedisFunc             = getRedisClient
 	publishFileUploadFunc           = publishFileUpload
+	chunkClockFunc                  = time.Now
 )
 
 func apiSaveSecret(r *http.Request) (responseCode int, response []byte) {
@@ -959,7 +960,7 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 
 	upload, found, err := loadFileUpload(client, uploadID)
 	if err == nil && !found {
-		if clientID != "" && !expiryDayMatches(clientDay, time.Now(), duration) {
+		if clientID != "" && !expiryDayMatches(clientDay, chunkClockFunc(), duration) {
 			rejectClientID("clock")
 			return
 		}
@@ -1029,6 +1030,10 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 		rejectClientID("exists")
 		return
 	}
+	if errors.Is(err, errClientIDClock) {
+		rejectClientID("clock")
+		return
+	}
 	if err != nil {
 		log.Printf("apiSaveFileChunk: finish upload: %v", err)
 		responseCode = http.StatusInternalServerError
@@ -1041,6 +1046,7 @@ func apiSaveFileChunk(r *http.Request) (responseCode int, response []byte) {
 }
 
 var errClientIDTaken = errors.New("client id is taken")
+var errClientIDClock = errors.New("client id marker disagrees with the clock")
 
 const (
 	clientIDStartAttempts = 25
@@ -1210,16 +1216,34 @@ func finishFileUpload(client *redis.Client, uploadID string, upload FileUpload, 
 
 	now := time.Now().UTC()
 	ttl := time.Duration(upload.Duration) * time.Second
-	created, err := storeFileRecord(client, upload, valueToStore, ttl)
-	if err == nil && !created {
-		// A completion that died after creating the record left it for us.
+	created := false
+	clockRefused := false
+	if upload.ClientID != "" {
+		day, _ := parseExpiryDay(upload.ClientID[:expiryCodeLen])
+		clockRefused = !expiryDayMatches(day, chunkClockFunc(), upload.Duration)
+	}
+	// The record's lifetime starts here, so the marker must still match the clock unless this upload already claimed it.
+	if clockRefused {
 		err = adoptFileRecord(client, upload, filePath)
-		if upload.ClientID != "" && err == redis.Nil {
-			_ = os.Remove(filePath)
+		if err == redis.Nil {
+			dropClientIDUpload(client, uploadID, upload.StoreKey, filePath)
+			err = errClientIDClock
+		}
+		if errors.Is(err, errStorageIDCollision) {
 			err = errClientIDTaken
 		}
-		if upload.ClientID != "" && errors.Is(err, errStorageIDCollision) {
-			err = errClientIDTaken
+	} else {
+		created, err = storeFileRecord(client, upload, valueToStore, ttl)
+		if err == nil && !created {
+			// A completion that died after creating the record left it for us.
+			err = adoptFileRecord(client, upload, filePath)
+			if upload.ClientID != "" && err == redis.Nil {
+				dropClientIDUpload(client, uploadID, upload.StoreKey, filePath)
+				err = errClientIDTaken
+			}
+			if upload.ClientID != "" && errors.Is(err, errStorageIDCollision) {
+				err = errClientIDTaken
+			}
 		}
 	}
 	if err != nil {
@@ -1244,6 +1268,13 @@ func finishFileUpload(client *redis.Client, uploadID string, upload FileUpload, 
 		log.Printf("incrementStoredFileCounters error: %v", err)
 	}
 	return upload.StoreKey, nil
+}
+
+func dropClientIDUpload(client *redis.Client, uploadID, storeKey, filePath string) {
+	_ = os.Remove(filePath)
+	if err := client.Del(getFileUploadKey(uploadID), getFileUploadChunksKey(uploadID, storeKey), getFileUploadHashesKey(uploadID)).Err(); err != nil {
+		log.Printf("dropClientIDUpload: %v", err)
+	}
 }
 
 func storeFileRecord(client *redis.Client, upload FileUpload, value []byte, ttl time.Duration) (bool, error) {

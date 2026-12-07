@@ -20,11 +20,11 @@ function New-OneTimeRandomKey {
 function Get-OneTimeKeys([string]$Passphrase, [string]$RandomKey, [string]$Salt = 'onetimelink:v2') {
     $utf8 = [Text.Encoding]::UTF8
     $material = $utf8.GetBytes($Passphrase + $RandomKey)
-    $salt = $utf8.GetBytes($Salt)
+    $saltBytes = $utf8.GetBytes($Salt)
     $sha256 = [Security.Cryptography.HashAlgorithmName]::SHA256
-    $authBytes = [Security.Cryptography.HKDF]::DeriveKey($sha256, $material, 32, $salt, $utf8.GetBytes('auth'))
+    $authBytes = [Security.Cryptography.HKDF]::DeriveKey($sha256, $material, 32, $saltBytes, $utf8.GetBytes('auth'))
     $readToken = [Convert]::ToHexString($authBytes).ToLowerInvariant()
-    $aesKey = [Security.Cryptography.HKDF]::DeriveKey($sha256, $material, 32, $salt, $utf8.GetBytes('encrypt'))
+    $aesKey = [Security.Cryptography.HKDF]::DeriveKey($sha256, $material, 32, $saltBytes, $utf8.GetBytes('encrypt'))
     $hashBytes = [Security.Cryptography.SHA256]::HashData($utf8.GetBytes($readToken))
     [pscustomobject]@{
         AesKey        = $aesKey

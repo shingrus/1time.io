@@ -209,7 +209,7 @@ if (form) {
                 renderPreRead();
                 deleteWhenExpired(linkId, keptCopy.t);
             }
-        })();
+        })().catch(() => showOnly(errorSection));
     } else {
         void keptStore('readwrite', (store) => {
             sweepExpired(store);

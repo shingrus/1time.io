@@ -52,6 +52,7 @@ func restoreHandlerHooks(t *testing.T) {
 	originalPublishFileUpload := publishFileUploadFunc
 	originalBurn := burnFunc
 	originalClaimClientID := claimClientIDFunc
+	originalChunkClock := chunkClockFunc
 
 	// Stats are a side effect of saving; stub them out so tests do not need Redis.
 	incrementStoredSecretCountersFunc = func(views int, now time.Time) error { return nil }
@@ -71,6 +72,7 @@ func restoreHandlerHooks(t *testing.T) {
 		publishFileUploadFunc = originalPublishFileUpload
 		burnFunc = originalBurn
 		claimClientIDFunc = originalClaimClientID
+		chunkClockFunc = originalChunkClock
 	})
 }
 
@@ -3693,6 +3695,54 @@ func TestChunkedUploadWithClientIDLosesTheClaimAtCompletion(t *testing.T) {
 	}
 }
 
+func TestChunkedUploadWithClientIDResendAfterLostClaimAnswersExists(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	bodies := chunkBodies(fileChunkBytes, 5)
+	fields := chunkFieldsWithID(id)
+
+	apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, bodies[0]))
+	client.Set(getStoreKey(id), "{}", time.Minute)
+	if code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, fields, bodies[1])); code != http.StatusOK || string(response) != `{"status":"exists"}` {
+		t.Fatalf("completion against a taken id = %d %s, want exists", code, response)
+	}
+	if client.Exists(getFileUploadKey(testUploadID), getFileUploadHashesKey(testUploadID)).Val() != 0 {
+		t.Fatal("a lost claim left the upload record behind")
+	}
+
+	for index := range bodies {
+		if code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, index, 2, fields, bodies[index])); code != http.StatusOK || string(response) != `{"status":"exists"}` {
+			t.Fatalf("resend of slice %d = %d %s, want 200 exists", index, code, response)
+		}
+	}
+	if entries, _ := os.ReadDir(fileStorageDir); len(entries) != 0 {
+		t.Fatalf("a resend after a lost claim reserved %d blobs", len(entries))
+	}
+}
+
+func TestChunkedUploadWithClientIDChecksTheClockAtCompletion(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	bodies := chunkBodies(fileChunkBytes, 5)
+	fields := chunkFieldsWithID(id)
+
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, bodies[0])); code != http.StatusOK {
+		t.Fatalf("slice 0 answered %d", code)
+	}
+	chunkClockFunc = func() time.Time { return time.Now().Add(3 * 24 * time.Hour) }
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, fields, bodies[1]))
+	if code != http.StatusOK || string(response) != `{"status":"clock"}` {
+		t.Fatalf("completion with a stale marker = %d %s, want 200 clock without newId", code, response)
+	}
+	if client.Exists(getFileStoreKey(id), getSecretSeenKey(id), getFileUploadKey(testUploadID)).Val() != 0 {
+		t.Fatal("a clock refusal at completion left a record, a seen marker or an upload record")
+	}
+	if entries, _ := os.ReadDir(fileStorageDir); len(entries) != 0 {
+		t.Fatalf("a clock refusal at completion left %d blobs", len(entries))
+	}
+}
+
 func TestChunkedUploadWithClientIDAdoptsAnInterruptedCompletion(t *testing.T) {
 	client := useChunkedUploadStorage(t)
 	id := clientIDFor(3600, clientIDTail)
@@ -3715,6 +3765,55 @@ func TestChunkedUploadWithClientIDAdoptsAnInterruptedCompletion(t *testing.T) {
 	}
 	if stored, _ := os.ReadFile(filepath.Join(fileStorageDir, id+".enc")); string(stored) != "data" {
 		t.Fatalf("adopted blob = %q", stored)
+	}
+}
+
+func TestChunkedUploadWithClientIDAdoptsAnInterruptedCompletionAfterTheClockMoved(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	fields := chunkFieldsWithID(id)
+	publishFileUploadFunc = func(*redis.Client, string, FileUploadRecord) error {
+		return errors.New("redis went away")
+	}
+	if code, _ := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 1, fields, []byte("data"))); code != http.StatusInternalServerError {
+		t.Fatalf("interrupted completion answered %d, want 500", code)
+	}
+
+	publishFileUploadFunc = publishFileUpload
+	chunkClockFunc = func() time.Time { return time.Now().Add(48 * time.Hour) }
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 1, fields, []byte("data")))
+	if code != http.StatusOK || string(response) != `{"status":"ok","newId":"`+id+`"}` {
+		t.Fatalf("resend after the clock moved = %d %s, want the record adopted", code, response)
+	}
+	if client.Exists(getFileStoreKey(id), getSecretSeenKey(id)).Val() != 2 {
+		t.Fatal("the record or the seen marker was lost")
+	}
+	if stored, _ := os.ReadFile(filepath.Join(fileStorageDir, id+".enc")); string(stored) != "data" {
+		t.Fatalf("blob = %q, want it kept", stored)
+	}
+}
+
+func TestChunkedUploadWithClientIDClockRefusalLeavesAnotherRecordAlone(t *testing.T) {
+	client := useChunkedUploadStorage(t)
+	id := clientIDFor(3600, clientIDTail)
+	fields := chunkFieldsWithID(id)
+	bodies := chunkBodies(fileChunkBytes, 5)
+	apiSaveSecretFile(chunkRequestWithFields(testUploadID, 0, 2, fields, bodies[0]))
+
+	blob := filepath.Join(fileStorageDir, id+".enc")
+	other, _ := json.Marshal(StoredFile{Encrypted: true, FileUri: "/elsewhere.enc", HashedKey: testFileHash})
+	client.Set(getFileStoreKey(id), other, time.Minute)
+	chunkClockFunc = func() time.Time { return time.Now().Add(3 * 24 * time.Hour) }
+
+	code, response := apiSaveSecretFile(chunkRequestWithFields(testUploadID, 1, 2, fields, bodies[1]))
+	if code != http.StatusOK || string(response) != `{"status":"exists"}` {
+		t.Fatalf("clock refusal against another record = %d %s, want exists", code, response)
+	}
+	if client.Get(getFileStoreKey(id)).Val() != string(other) {
+		t.Fatal("the other record was touched")
+	}
+	if _, err := os.Stat(blob); err != nil {
+		t.Fatalf("the blob at the shared path was removed: %v", err)
 	}
 }
 
