@@ -1,6 +1,6 @@
 # Short link format (spec)
 
-Status: steps 1 (read everywhere) and 2 (the website creates new links) implemented on `research/post-quantum`; step 3 not started.
+Status: steps 1 (read everywhere), 2 (the website creates new links) and the first part of step 3 (the CLI, with the MCP server, and the Chrome extension create new links) are implemented; the Zapier app and the published docs are not.
 
 ## Goal
 
@@ -157,7 +157,7 @@ AES-256-GCM, but the strength is that of the key in the link.
    derived from the token, so `show-link-ready.ts` derives it for short links). The log analysis and the Sheets export must
    learn the new answer sizes (31-byte `exists`, 50-byte `ok` with a 24-character
    id).
-3. **After that:** CLI, extension and Zapier create new links. `agent-spec.md`,
+3. **After that:** CLI (with the MCP server) and the Chrome extension create new links, with no fallback to old links: a server that refuses `id` with `v: 4` (an old self-hosted one answers `{"status":"error","newId":"0"}`) makes them fail with a message to update it. Then the Zapier app does. Request links stay at 120 bits. `agent-spec.md`,
    `llms.txt`, `/developers`, AGENTS.md and the HKDF and quantum blog posts
    describe the new format and carry the corrected strength claims.
 

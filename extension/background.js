@@ -1,10 +1,9 @@
 import {
-    ProtocolConstants,
     buildApiUrl,
-    buildSecretLink,
-    encryptSecretMessage,
-    getRandomString,
+    createShortToken,
+    encryptShortSecretMessage,
     normalizeOrigin,
+    shortSaveSchemeVersion,
 } from './protocol.mjs';
 import {SettingsDefaults} from './settings.mjs';
 
@@ -90,27 +89,42 @@ async function copyToClipboard(text) {
     return copied === true;
 }
 
-async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = '', views = 1) {
-    const randomKey = getRandomString(ProtocolConstants.randomKeyLen);
-    // v3: upload SHA-256(readToken), never the token. See protocol.mjs.
-    const {encryptedMessage, readTokenHash} = await encryptSecretMessage(secret, passphrase + randomKey);
+const saveRetryDelaysMs = [300, 600, 900];
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    let response;
-    try {
-        response = await fetch(buildApiUrl(origin, 'saveSecret?src=ext'), {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                secretMessage: encryptedMessage,
-                readTokenHash,
-                v: ProtocolConstants.saveSchemeVersion,
-                duration: expiresInSeconds,
-                ...(views !== 1 && {views}),
-            }),
-        });
-    } catch {
-        throw new Error(`Could not reach ${origin}.`);
+async function postSaveSecret(url, body, retryDelaysMs) {
+    for (let attempt = 0; ; attempt++) {
+        let response;
+        try {
+            response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body});
+        } catch {
+            throw new Error(`Could not reach ${new URL(url).origin}.`);
+        }
+
+        if (response.status === 503 && attempt < retryDelaysMs.length) {
+            const data = await response.json().catch(() => null);
+            if (data?.status === 'retry') {
+                await delay(retryDelaysMs[attempt]);
+                continue;
+            }
+        }
+
+        return response;
     }
+}
+
+export async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = '', views = 1, retryDelaysMs = saveRetryDelaysMs) {
+    const token = createShortToken(expiresInSeconds);
+    const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token, passphrase);
+
+    const response = await postSaveSecret(buildApiUrl(origin, 'saveSecret?src=ext'), JSON.stringify({
+        secretMessage: encryptedMessage,
+        readTokenHash,
+        id,
+        v: shortSaveSchemeVersion,
+        duration: expiresInSeconds,
+        ...(views !== 1 && {views}),
+    }), retryDelaysMs);
 
     if (response.status === 413) {
         throw new Error('This text is too long.');
@@ -123,11 +137,19 @@ async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = 
     }
 
     const data = await response.json().catch(() => ({}));
-    if (data.status !== 'ok' || !data.newId) {
-        throw new Error('The server rejected the secret.');
+    if (data.status === 'ok' && data.newId === id) {
+        return `${origin}/v/#${token}`;
     }
-
-    return buildSecretLink(origin, randomKey, data.newId);
+    if (data.status === 'clock') {
+        throw new Error('Your device clock seems off. Fix it and try again.');
+    }
+    if (data.status === 'exists') {
+        throw new Error('Could not create the link. Try again.');
+    }
+    if (data.status === 'error') {
+        throw new Error('The server refused the save. If it is self-hosted, update it to a version that supports short links.');
+    }
+    throw new Error('The server rejected the secret.');
 }
 
 async function createAndCopyLink(secret, passphrase, views) {

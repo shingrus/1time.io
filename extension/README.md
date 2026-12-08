@@ -4,6 +4,8 @@ Select text on any page, press a shortcut, and a zero-knowledge one-time link
 lands in your clipboard. The text is AES-256-GCM-encrypted locally before
 upload; the target server only ever sees ciphertext and the derived auth hash.
 The decryption key stays in the URL fragment, exactly like the web app.
+Links are short (`/v/#` plus 24 characters, 132 key bits). A self-hosted server must
+be updated to accept them; the extension does not fall back to old links.
 
 ## Install (unpacked)
 
@@ -48,7 +50,7 @@ first read, or after the chosen lifetime (1 hour to 30 days; default five days).
   edit it here. Change the source and run `npm run sync:protocol`.
 - `background.js` — service worker: reads the selection (or takes the popup's
   `create-secret` message with text, passphrase and views), encrypts, calls
-  `POST /api/saveSecret`, copies the link via the offscreen document, and
+  `POST /api/saveSecret` with the link-derived `id` and `v: 4`, copies the link via the offscreen document, and
   injects a generic status toast into the page. Registers the keyboard command
   and the selection context-menu item.
 - `offscreen.html` / `offscreen.js` — extension-owned document that performs the

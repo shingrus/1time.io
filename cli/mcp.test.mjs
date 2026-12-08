@@ -47,7 +47,7 @@ function createFakeServer({clock = createClock(), statusFaults = [], failGet = f
             const body = JSON.parse(options.body);
             calls.push({url, path, body, headers: options.headers, at: clock.now()});
             if (path === '/api/saveSecret') {
-                return jsonResponse({status: 'ok', newId: 'serverSecretId1234567ab'});
+                return jsonResponse({status: 'ok', newId: body.id});
             }
             if (path === '/api/request') {
                 state.created = body;

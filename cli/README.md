@@ -49,7 +49,7 @@ Download a one-time file:
 ## How It Works
 
 1. You send a secret from your terminal.
-2. The CLI encrypts it locally using the same protocol as the web app.
+2. The CLI encrypts it locally using the same protocol as the web app. Links are short: `/v/#` (or `/f/#` for files) plus 24 characters. A self-hosted server must be updated to accept them; the CLI does not fall back to old links, and still reads old 42-character links.
 3. The backend stores only ciphertext plus a SHA-256 hash of the read token — never the token itself, so the stored record cannot read or destroy the secret.
 4. The recipient opens the one-time link and decrypts the payload with the key material stored in the URL fragment.
 
