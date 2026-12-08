@@ -626,31 +626,11 @@ test('createSecretLink makes a 24-character short link and sends the derived id 
     assert.equal(JSON.stringify(body).includes(token.slice(0, 22)), false);
 });
 
-test('createSecretLink repeats a 503 retry answer with the identical request, then succeeds', async () => {
-    const bodies = [];
-    const link = await createSecretLink({
-        secret: 'retry me',
-        retryDelaysMs: [0, 0, 0],
-        fetchImpl: async (_url, options) => {
-            bodies.push(options.body);
-            if (bodies.length < 3) {
-                return new Response(JSON.stringify({status: 'retry'}), {status: 503});
-            }
-            return new Response(JSON.stringify({status: 'ok', newId: JSON.parse(options.body).id}), {status: 200});
-        },
-    });
-
-    assert.match(link, /#[A-Za-z0-9_-]{24}$/);
-    assert.equal(bodies.length, 3);
-    assert.deepEqual(bodies[0], bodies[2]);
-});
-
-test('createSecretLink gives up after three repeats and never retries a bare 503, exists or a wrong id', async () => {
+test('createSecretLink posts once and fails on 503 retry, a bare 503, exists or a wrong id', async () => {
     const attempts = async (response) => {
         let calls = 0;
         const error = await createSecretLink({
             secret: 'x',
-            retryDelaysMs: [0, 0, 0],
             fetchImpl: async () => {
                 calls++;
                 return response();
@@ -660,7 +640,7 @@ test('createSecretLink gives up after three repeats and never retries a bare 503
     };
 
     const endless = await attempts(() => new Response(JSON.stringify({status: 'retry'}), {status: 503}));
-    assert.deepEqual(endless, {calls: 4, message: 'Request failed with status 503'});
+    assert.deepEqual(endless, {calls: 1, message: 'Request failed with status 503'});
     assert.deepEqual(await attempts(() => new Response('', {status: 503})), {calls: 1, message: 'Request failed with status 503'});
     assert.deepEqual(await attempts(() => new Response(JSON.stringify({status: 'exists'}), {status: 200})), {calls: 1, message: 'Could not create the link. Try again.'});
     assert.deepEqual(

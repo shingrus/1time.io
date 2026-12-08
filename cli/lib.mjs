@@ -51,7 +51,6 @@ const maxViews = 10;
 // Must equal fileChunkBytes in backend/handlers.go.
 const fileChunkBytes = 4 * 1024 * 1024;
 const chunkRetryDelaysMs = [1000, 2000, 4000, 8000, 15000];
-const saveRetryDelaysMs = [300, 600, 900];
 const isRetryableStatus = (status) => status === 408 || status === 429 || (status >= 500 && status <= 599);
 // package.json ships in the npm tarball even though it is not in "files".
 const {version: cliVersion} = createRequire(import.meta.url)('./package.json');
@@ -215,15 +214,15 @@ async function postJson({origin, path, payload, fetchImpl, client = defaultClien
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 const isExplicitRetry = (error) => error.status === 503 && error.body?.status === 'retry';
 
-async function postJsonWithExplicitRetry(args, {tries, retryDelayMs, retryDelaysMs = Array(tries - 1).fill(retryDelayMs)}) {
-    for (let attempt = 0; ; attempt++) {
+async function postJsonWithExplicitRetry(args, {tries, retryDelayMs}) {
+    for (let attempt = 1; ; attempt++) {
         try {
             return await postJson(args);
         } catch (error) {
-            if (attempt >= retryDelaysMs.length || !isExplicitRetry(error)) {
+            if (attempt >= tries || !isExplicitRetry(error)) {
                 throw error;
             }
-            await delay(retryDelaysMs[attempt]);
+            await delay(retryDelayMs);
         }
     }
 }
@@ -241,11 +240,11 @@ function saveFailure(status, kind = 'secret') {
     }
 }
 
-export async function createSecretLink({host, secret, expiresInSeconds = defaultExpiresInSeconds, views = defaultViews, fetchImpl, client, retryDelaysMs = saveRetryDelaysMs}) {
+export async function createSecretLink({host, secret, expiresInSeconds = defaultExpiresInSeconds, views = defaultViews, fetchImpl, client}) {
     const origin = normalizeOrigin(host || ProtocolConstants.defaultHost);
     const token = createShortToken(expiresInSeconds);
     const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token);
-    const data = await postJsonWithExplicitRetry({
+    const data = await postJson({
         origin,
         path: 'saveSecret',
         payload: {
@@ -258,7 +257,7 @@ export async function createSecretLink({host, secret, expiresInSeconds = default
         },
         fetchImpl,
         client,
-    }, {retryDelaysMs});
+    });
 
     if (data.status !== 'ok' || data.newId !== id) {
         throw saveFailure(data.status);

@@ -142,7 +142,7 @@ npm pack --dry-run
 - Pages: `frontend/src/pages/**/index.astro` plus generated `robots.txt.ts` and `sitemap.xml.ts`; `llms.txt` is a hand-written file in `frontend/public/`
 - Components: `frontend/src/components/*.astro`
 - Browser islands: `frontend/src/islands/*.ts`
-- Crypto: `frontend/src/lib/protocol.mjs` is the canonical shared client-side encryption (AES-256-GCM + HKDF-SHA256); it is the single source synced into the CLI and Zapier app. `frontend/src/lib/util.js` wraps it for the web (API calls), `frontend/src/lib/createSecretLink.js` makes text links (loaded on Send, so it stays off the initial page weight; it repeats `503 retry` answers three times) and `frontend/src/lib/fileProtocol.js` handles file packing. **Do not fork the crypto — edit `protocol.mjs` and re-sync.**
+- Crypto: `frontend/src/lib/protocol.mjs` is the canonical shared client-side encryption (AES-256-GCM + HKDF-SHA256); it is the single source synced into the CLI and Zapier app. `frontend/src/lib/util.js` wraps it for the web (API calls), `frontend/src/lib/createSecretLink.js` makes text links (loaded on Send, so it stays off the initial page weight) and `frontend/src/lib/fileProtocol.js` handles file packing. **Do not fork the crypto — edit `protocol.mjs` and re-sync.**
 - Styles: `frontend/src/styles/*.css`, inlined per route where needed
 
 Run locally:

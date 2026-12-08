@@ -89,42 +89,27 @@ async function copyToClipboard(text) {
     return copied === true;
 }
 
-const saveRetryDelaysMs = [300, 600, 900];
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function postSaveSecret(url, body, retryDelaysMs) {
-    for (let attempt = 0; ; attempt++) {
-        let response;
-        try {
-            response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body});
-        } catch {
-            throw new Error(`Could not reach ${new URL(url).origin}.`);
-        }
-
-        if (response.status === 503 && attempt < retryDelaysMs.length) {
-            const data = await response.json().catch(() => null);
-            if (data?.status === 'retry') {
-                await delay(retryDelaysMs[attempt]);
-                continue;
-            }
-        }
-
-        return response;
-    }
-}
-
-export async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = '', views = 1, retryDelaysMs = saveRetryDelaysMs) {
+export async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = '', views = 1) {
     const token = createShortToken(expiresInSeconds);
     const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token, passphrase);
 
-    const response = await postSaveSecret(buildApiUrl(origin, 'saveSecret?src=ext'), JSON.stringify({
-        secretMessage: encryptedMessage,
-        readTokenHash,
-        id,
-        v: shortSaveSchemeVersion,
-        duration: expiresInSeconds,
-        ...(views !== 1 && {views}),
-    }), retryDelaysMs);
+    let response;
+    try {
+        response = await fetch(buildApiUrl(origin, 'saveSecret?src=ext'), {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                secretMessage: encryptedMessage,
+                readTokenHash,
+                id,
+                v: shortSaveSchemeVersion,
+                duration: expiresInSeconds,
+                ...(views !== 1 && {views}),
+            }),
+        });
+    } catch {
+        throw new Error(`Could not reach ${origin}.`);
+    }
 
     if (response.status === 413) {
         throw new Error('This text is too long.');

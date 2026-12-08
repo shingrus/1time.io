@@ -70,7 +70,7 @@ For a save that carries `id`, the server:
 4. Answers `ok` with `newId` equal to the id.
 
 When another request holds the claim at the same moment, the server answers
-`503 {"status":"retry"}` and the client repeats the request.
+`503 {"status":"retry"}`. Clients do not repeat a text save on it: they fail and the user tries again (the website's and the CLI's chunk uploads retry 5xx as before).
 
 Chunked uploads: `exists` and `clock` are HTTP 200 without `newId`. The clock is
 checked when the upload starts and again at completion, because the record's

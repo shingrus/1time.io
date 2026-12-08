@@ -70,18 +70,6 @@ test('createOneTimeLink makes a 24-character short link and sends only id, hash 
     assert.equal(JSON.stringify(calls[0].body).includes(token.slice(0, 22)), false);
 });
 
-test('createOneTimeLink repeats a 503 retry answer, then succeeds with the same request', async () => {
-    const calls = [];
-    let n = 0;
-    saveWith(calls, (body) => (n++ < 2
-        ? {ok: false, status: 503, json: async () => ({status: 'retry'})}
-        : {ok: true, status: 200, json: async () => ({status: 'ok', newId: body.id})}));
-    await createOneTimeLink('https://1time.io', 'secret', 3600, '', 1, [1, 1, 1]);
-
-    assert.equal(calls.length, 3);
-    assert.deepEqual(calls[0].body, calls[2].body);
-});
-
 test('createOneTimeLink fails once, with the right message, on a bare 503, exists or a wrong id', async () => {
     for (const [answer, message] of [
         [() => ({ok: false, status: 503, json: async () => null}), /HTTP 503/],
@@ -90,16 +78,16 @@ test('createOneTimeLink fails once, with the right message, on a bare 503, exist
     ]) {
         const calls = [];
         saveWith(calls, answer);
-        await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600, '', 1, [1, 1, 1]), message);
+        await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600), message);
         assert.equal(calls.length, 1);
     }
 });
 
-test('createOneTimeLink gives up after three repeats of an endless 503 retry', async () => {
+test('createOneTimeLink posts once and fails on a 503 retry answer', async () => {
     const calls = [];
     saveWith(calls, () => ({ok: false, status: 503, json: async () => ({status: 'retry'})}));
-    await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600, '', 1, [1, 1, 1]), /HTTP 503/);
-    assert.equal(calls.length, 4);
+    await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600), /HTTP 503/);
+    assert.equal(calls.length, 1);
 });
 
 test('createOneTimeLink encrypts under token plus passphrase and sends exactly the documented fields', async () => {
