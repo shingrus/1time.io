@@ -63,6 +63,30 @@ Test-Check 'V5 link parsing' {
     Assert-Equal $parts.Id 'AbCdEfGhIjKlMnOpQrStUv'
 }
 
+$shortToken = 'AbCdEfGhIjKlMnOpQrStUvBa'
+
+Test-Check 'short vector: id and read token without and with a passphrase' {
+    Assert-Equal (Get-OneTimeShortId $shortToken) 'Ba2PbF8oDTGswHDoAF9jkS-g'
+    Assert-Equal (Get-OneTimeKeys '' $shortToken 'onetimelink:v4').ReadToken '93cd872a75f87f25e162e516b450e698381eb831ed5027f93069315c9baa2482'
+    Assert-Equal (Get-OneTimeKeys '' ($shortToken + 'correct horse') 'onetimelink:v4').ReadToken 'd417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209'
+}
+
+Test-Check 'short link parsing' {
+    $parts = ConvertFrom-OneTimeLink "https://1time.io/v/#$shortToken"
+    Assert-Equal $parts.Token $shortToken
+    foreach ($bad in $shortToken.Substring(0, 23), ($shortToken + 'A'), ($shortToken.Substring(0, 23) + '_'), ($shortToken.Substring(0, 23) + '-')) {
+        Assert-Throws { ConvertFrom-OneTimeLink "https://1time.io/v/#$bad" } 'Not a 1time'
+    }
+}
+
+Test-Check 'short window: 33 days ahead and one day behind pass; 34 ahead and 2 behind do not' {
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    $today = [long][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 86400000)
+    $tokenFor = { param($days) $day = ($today + $days) % 3968; ('k' * 22) + $alphabet[[Math]::Floor($day / 62)] + $alphabet[$day % 62] }
+    foreach ($days in 0, 33, -1) { if (-not (Test-OneTimeShortLinkInWindow (& $tokenFor $days))) { throw "$days days should be inside" } }
+    foreach ($days in 34, -2) { if (Test-OneTimeShortLinkInWindow (& $tokenFor $days)) { throw "$days days should be outside" } }
+}
+
 Test-Check 'encrypt then decrypt, including non-ASCII' {
     $aesKey = (Get-OneTimeKeys 'pass' $key).AesKey
     foreach ($text in 'plain', "line1`nline2", 'Привет, мир 你好 🔐') {

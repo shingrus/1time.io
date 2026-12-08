@@ -246,12 +246,13 @@ NGINX_COMBINED_LOG_RE = re.compile(
 # ciphertext), so none of these can collide with a real read.
 TEXT_READ_FAILURE_BODY_SIZES = {39, 43, 44, 67, 71, 72}
 FILE_READ_FAILURE_BODY_SIZES = {22, 23}
-SAVE_FAILURE_BODY_SIZES = {30}
-# {"status":"ok","newId":"<23 chars>"}; exists/error bodies are 30-31 bytes.
+SAVE_FAILURE_BODY_SIZES = {30, 31}
+# {"status":"ok","newId":"<23 chars>"}; exists/clock/error bodies are 30-31 bytes.
 REQUEST_CREATED_BODY_SIZE = 49
 # {"status":"ok","expiresIn":N} is 29-34 bytes; error bodies are at most 23.
 ANSWER_OK_MIN_BODY_SIZE = 28
-CHUNKED_SAVE_DONE_BODY_SIZE = 48
+# 48 = 22-char id, 50 = 24-char short-link id
+CHUNKED_SAVE_DONE_BODY_SIZES = {48, 50}
 # {"status":"ok"}; error/wrong key/no message are 18/22/23 bytes.
 BURN_OK_BODY_SIZE = 15
 
@@ -527,7 +528,7 @@ def successful_nginx_metric(entry: Dict[str, object]) -> str | None:
         return None if body_size in SAVE_FAILURE_BODY_SIZES else "text_senders"
     if path == "/api/saveFile":
         if upload_id(entry):
-            return "file_senders" if body_size == CHUNKED_SAVE_DONE_BODY_SIZE else None
+            return "file_senders" if body_size in CHUNKED_SAVE_DONE_BODY_SIZES else None
         return None if body_size in SAVE_FAILURE_BODY_SIZES else "file_senders"
     if path == "/api/request":
         return "requesters" if body_size == REQUEST_CREATED_BODY_SIZE else None

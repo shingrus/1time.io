@@ -1,12 +1,4 @@
-import {
-    ProtocolConstants,
-    buildSecretLink as buildProtocolSecretLink,
-    decryptSecretMessage,
-    encryptSecretMessage,
-    getRandomString,
-    hashReadToken,
-    hashSecretKey,
-} from './protocol.mjs';
+import {ProtocolConstants, decryptSecretMessage, hashReadToken, hashSecretKey} from './protocol.mjs';
 
 const SECONDS_PER_DAY = 86400;
 
@@ -38,11 +30,7 @@ export function formatRemaining(seconds) {
     return unit(Math.round(hours / 24), 'day');
 }
 
-export {decryptSecretMessage, encryptSecretMessage, getRandomString, hashSecretKey};
-
-export function buildSecretLink(randomString, newId) {
-    return buildProtocolSecretLink(window.location.origin, randomString, newId);
-}
+export {decryptSecretMessage, hashSecretKey};
 
 export async function createBurnToken() {
     const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -50,48 +38,7 @@ export async function createBurnToken() {
     return {burnToken, burnTokenHash: await hashReadToken(burnToken)};
 }
 
-export async function createSecretLink(secretMessage, options = {}) {
-    // views: 1 (default, burn after reading) or N > 1 (up to the backend's maxViews).
-    const {secretKey = '', durationSeconds = Constants.defaultDurationSeconds, views = 1} = options;
-
-    if (!secretMessage) {
-        throw new Error('Secret message is required');
-    }
-
-    const randomKey = getRandomString(Constants.randomKeyLen);
-    const fullSecretKey = secretKey + randomKey;
-    // v3 uploads SHA-256(readToken), never the token itself, so the server can
-    // verify a reader without ever holding a value that could read the secret.
-    // Readers are unaffected — they still send the token, exactly as before.
-    const {encryptedMessage, readTokenHash} = await encryptSecretMessage(secretMessage, fullSecretKey);
-    const {burnToken, burnTokenHash} = await createBurnToken();
-
-    const data = await postJson('saveSecret', {
-        secretMessage: encryptedMessage,
-        readTokenHash,
-        burnTokenHash,
-        v: Constants.saveSchemeVersion,
-        duration: durationSeconds,
-        ...(views !== 1 && {views}),
-    });
-
-    if (data.status !== 'ok' || !data.newId) {
-        throw new Error('Failed to create secret link');
-    }
-
-    // Record to the local secrets list lazily so the store never lands in the shared
-    // util chunk (which every page loads). Fire-and-forget: best-effort, must not
-    // delay showing the link or run on pages that don't create secrets.
-    void import('./mySecrets.js')
-        .then(({recordSecret}) => recordSecret({id: data.newId, kind: 'message', durationSeconds, views, burnToken}))
-        .catch(() => {});
-
-    return {
-        randomKey,
-        newId: data.newId,
-        link: buildSecretLink(randomKey, data.newId),
-    };
-}
+export const loadSecretLinkCreator = () => import('./createSecretLink.js');
 
 export async function postJson(path, payload) {
     const response = await fetch(`${Constants.apiBaseUrl}${path}`, {

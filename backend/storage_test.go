@@ -748,6 +748,53 @@ func TestInteropVectorFromProtocolMjs(t *testing.T) {
 	}
 }
 
+// The short-link scheme (HKDF salt onetimelink:v4) pinned to the same vector as
+// frontend/scripts/test-short-link-protocol.mjs. The server never derives any of
+// it; it must only agree on the shapes and on what is hashed.
+func TestInteropVectorShortLink(t *testing.T) {
+	const token = "AbCdEfGhIjKlMnOpQrStUvBa"
+	const id = "Ba2PbF8oDTGswHDoAF9jkS-g"
+	const readToken = "93cd872a75f87f25e162e516b450e698381eb831ed5027f93069315c9baa2482"
+	const readTokenHash = "b8c478e99ddd29ced34cdc4f0d9fc22a570d7b7f175a0551dbbccb217e0fa514"
+	const passphraseReadToken = "d417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209"
+	const passphraseReadTokenHash = "4b7afc4fe8c3a13f8818291852b6a56598384e153afccd19154d037023006356"
+
+	if !isValidClientID(id) || id[:expiryCodeLen] != token[len(token)-expiryCodeLen:] {
+		t.Fatalf("id %q is not a valid client id carrying the token's marker", id)
+	}
+	if day, _ := parseExpiryDay(id[:expiryCodeLen]); day != 88 {
+		t.Fatalf("marker %q is day %d, want 88", id[:expiryCodeLen], day)
+	}
+	if !tokenMatchesStored(readTokenHash, secretSchemeV3, readToken) {
+		t.Fatal("Go rejected the read token hash produced by protocol.mjs for a short link")
+	}
+	if !tokenMatchesStored(passphraseReadTokenHash, secretSchemeV3, passphraseReadToken) {
+		t.Fatal("Go rejected the read token hash produced by protocol.mjs for a short link with a passphrase")
+	}
+	if tokenMatchesStored(readTokenHash, secretSchemeV3, passphraseReadToken) {
+		t.Fatal("a passphrase read token opened a record saved without one")
+	}
+	if schemeVersion, _, ok := resolveClientIDSave(id, clientIDSaveVersion); !ok || schemeVersion != secretSchemeV3 {
+		t.Fatalf("resolveClientIDSave = %d, %v, want the v3 record scheme", schemeVersion, ok)
+	}
+	if isValidStorageID(id) || isValidRequestID(id) {
+		t.Fatal("a client id must not fit the secret or request id shapes")
+	}
+}
+
+func TestIsValidClientID(t *testing.T) {
+	for _, valid := range []string{"AA" + clientIDTail, "Ba" + clientIDTail, "-z" + clientIDTail, expiryFor(60) + clientIDTail} {
+		if !isValidClientID(valid) {
+			t.Errorf("%q should be valid", valid)
+		}
+	}
+	for _, invalid := range []string{"", "AA" + clientIDTail[:21], "AA" + clientIDTail + "A", "A_" + clientIDTail, "A-" + clientIDTail, "!A" + clientIDTail, "AA" + clientIDTail[:21] + "="} {
+		if isValidClientID(invalid) {
+			t.Errorf("%q should be invalid", invalid)
+		}
+	}
+}
+
 // The file path carries the same scheme, and its reservation logic is the most
 // delicate code here, so the compatibility claim is proved for it too.
 

@@ -70,7 +70,15 @@ The wire value is raw bytes: `iv || ciphertext || tag`, with no base64 and no do
 - File: `https://{host}/f/#{randomKey}{id}`
 
 - `id` is returned by the server: 22 base64url characters.
-- The fragment is exactly 42 alphabet characters: the first 20 are `randomKey`, the last 22 are `id`. Reject anything else as a broken link before calling the API; otherwise a truncated link looks exactly like an already-read secret.
+- A 42-character fragment is the format described above: the first 20 are `randomKey`, the last 22 are `id`.
+- A 24-character fragment is a short link `token`: 22 random alphabet characters followed by a 2-character expiry marker (the same encoding as the request expiry code in section 9). The marker decodes to `day = 62 * index(marker[0]) + index(marker[1])`, with indexes in the alphabet; the second index must be below 62, or the link is broken. Read it like this:
+  1. HKDF-SHA256 with `salt = UTF-8("onetimelink:v4")`, output length 32 bytes unless noted.
+  2. `id = marker + base64url(HKDF(ikm = UTF-8(token), info = "id", 16 bytes))`: 24 characters, the marker being the token's last 2 characters. The passphrase is not part of the id.
+  3. With `ikm = UTF-8(token + passphrase)`, `info = "encrypt"` gives the AES key and `info = "auth"` gives the `readToken` (lowercase hex). Call `/api/get` or `/api/getFile` as usual with this `id` and `readToken`; the request and response are unchanged.
+  4. Before calling the API, check the marker: with `day` as above, `today = floor(nowMs / 86400000)` and `distance = (day − today) mod 3968` (non-negative), the link is valid when `distance` is `0` to `33`, or `3967`. Otherwise show it as expired without calling the API.
+  Vector: `token = AbCdEfGhIjKlMnOpQrStUvBa` gives `id = Ba2PbF8oDTGswHDoAF9jkS-g`. Its `readToken` is `93cd872a75f87f25e162e516b450e698381eb831ed5027f93069315c9baa2482`, and with passphrase `correct horse` it is `d417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209`.
+- Any other length is a broken link: reject it before calling the API; otherwise a truncated link looks exactly like an already-read secret.
+- Creating short links is not part of this spec yet. Keep creating 42-character links.
 - The passphrase is never part of the link. The recipient receives it through a separate channel.
 - A link's origin is its API host. Self-hosted instances use the same paths.
 
@@ -128,7 +136,7 @@ Chunked upload, recommended for anything over a few MiB: a dropped connection th
 
 ### POST /api/get (destructive)
 
-    {"id": "<22 chars>", "hashedKey": "<readToken, 64 lowercase hex>"}
+    {"id": "<22 chars, or 24 for a short link>", "hashedKey": "<readToken, 64 lowercase hex>"}
 
 A read sends the `readToken` itself, in a field historically named `hashedKey`. Reads are identical for every save scheme.
 
@@ -150,7 +158,7 @@ Same request body as `/api/get`. Success is binary and every failure is JSON, so
 
 ### POST /api/burn (destructive, optional)
 
-    {"id": "<22 chars>", "burnToken": "<64 lowercase hex>", "kind": "message" | "file"}
+    {"id": "<22 chars, or 24 for a short link>", "burnToken": "<64 lowercase hex>", "kind": "message" | "file"}
 
 Deletes a secret with all its remaining views, so the link stops working for everyone. `kind` says which store the id lives in (`message` for `/v/` links, `file` for `/f/` links); the server does not guess, and an id of the other kind answers `no message`. Only whoever created the secret and kept the `burnToken` can burn it; the link holder cannot, and the read token is not accepted. A secret saved without `burnTokenHash` answers `wrong key`. Copies that were already downloaded are not affected, and a download that has already started finishes. It never works on request links (section 9). A server older than this endpoint ignores `burnTokenHash` on save and answers `/api/burn` with `400` and no `status`.
 
@@ -162,7 +170,7 @@ Deletes a secret with all its remaining views, so the link stops working for eve
 
 ### POST /api/secretStatus (never uses a view)
 
-    {"ids": ["<22 chars>", "..."]}
+    {"ids": ["<22 chars, or 24 for a short link>", "..."]}
 
 Up to 128 ids; extra and malformed ids are silently dropped.
 Response: `{"status":"ok","secrets":{"<id>":true}}`. `true` means still available, `false` means read or expired.

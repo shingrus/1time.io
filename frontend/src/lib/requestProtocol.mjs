@@ -2,36 +2,23 @@ import {
     ProtocolConstants,
     decryptSecretMessage,
     encryptSecretMessage,
+    expiryCode,
     getRandomString,
     hashReadToken,
     hashSecretKey,
+    isExpiryCodeInWindow,
     normalizeOrigin,
     toBase64Url,
 } from './protocol.mjs';
 
 const hkdfSalt = 'onetimelink:request:v2';
 const textEncoder = new TextEncoder();
-const base64UrlAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const dayMs = 86400000;
-const expiryDays = 3968;
-const expiryLowBase = 62;
 const expiryCodeLen = 2;
 const requestKeyLen = ProtocolConstants.randomKeyLen + expiryCodeLen;
 const expiryWindowDays = 10;
 
-function expiryCode(now, durationSeconds) {
-    const day = Math.ceil((now + durationSeconds * 1000) / dayMs) % expiryDays;
-    return base64UrlAlphabet[Math.floor(day / expiryLowBase)] + base64UrlAlphabet[day % expiryLowBase];
-}
-
 export function isRequestLinkExpired(requestKey, now = Date.now()) {
-    const code = String(requestKey).slice(-expiryCodeLen);
-    const high = base64UrlAlphabet.indexOf(code[0]);
-    const low = base64UrlAlphabet.indexOf(code[1]);
-    if (high < 0 || low < 0 || low >= expiryLowBase) return true;
-    const day = high * expiryLowBase + low;
-    const distance = (((day - Math.floor(now / dayMs)) % expiryDays) + expiryDays) % expiryDays;
-    return !(distance <= expiryWindowDays || distance === expiryDays - 1);
+    return !isExpiryCodeInWindow(String(requestKey).slice(-expiryCodeLen), expiryWindowDays, now);
 }
 
 async function deriveRequestBits(requestKey, info, bytes) {

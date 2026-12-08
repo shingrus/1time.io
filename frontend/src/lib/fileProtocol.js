@@ -9,8 +9,7 @@
  * After encryption: standard AES-256-GCM blob (same as text secrets)
  */
 
-import {decryptSecretBytes, encryptSecretBytes, getRandomString} from './protocol.mjs';
-import {Constants} from './util';
+import {decryptSecretBytes, encryptShortSecretBytes} from './protocol.mjs';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -85,29 +84,24 @@ export function unpackFile(decryptedBuffer) {
 }
 
 /**
- * Encrypt a file: pack metadata + content, then AES-256-GCM encrypt.
+ * Encrypt a file: pack metadata + content, then AES-256-GCM encrypt under the short link token.
  *
- * Returns { encryptedBytes: Uint8Array, readTokenHash: string, randomKey: string }.
+ * Returns { encryptedBytes: Uint8Array, readTokenHash: string, id: string }.
  * Deliberately does NOT return the read token: uploads carry only its SHA-256,
  * so nothing that observes a save request can read or destroy the file. The
  * recipient re-derives the token from the link when downloading.
  */
-export async function encryptFile(file, secretKey) {
+export async function encryptFile(file, token, secretKey) {
     const packed = await packFile(file);
-
-    const randomKey = getRandomString(Constants.randomKeyLen);
-    const fullSecretKey = (secretKey || '') + randomKey;
-    const {encryptedBytes, readTokenHash} = await encryptSecretBytes(packed, fullSecretKey);
-
-    return {encryptedBytes, readTokenHash, randomKey};
+    return encryptShortSecretBytes(packed, token, secretKey || '');
 }
 
 /**
  * Decrypt a file: AES-256-GCM decrypt, then unpack metadata + content
  * Returns { meta: {name, type, size}, fileBytes: Uint8Array }
  */
-export async function decryptFile(encryptedBytes, fullSecretKey) {
-    const decryptedBytes = await decryptSecretBytes(encryptedBytes, fullSecretKey);
+export async function decryptFile(encryptedBytes, fullSecretKey, salt) {
+    const decryptedBytes = await decryptSecretBytes(encryptedBytes, fullSecretKey, salt);
     return unpackFile(decryptedBytes);
 }
 

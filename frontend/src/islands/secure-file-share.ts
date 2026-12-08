@@ -1,4 +1,5 @@
 import {Constants, createBurnToken} from '../lib/util.js';
+import {createShortToken} from '../lib/protocol.mjs';
 import {encryptFile} from '../lib/fileProtocol.js';
 import {formatBytes} from '../lib/fileApi.js';
 import {saveFile} from '../lib/fileUpload.js';
@@ -231,8 +232,10 @@ if (form) {
         renderProgress();
         updateSubmit();
         try {
-            const {encryptedBytes, readTokenHash, randomKey} = await encryptFile(
+            const token = createShortToken(durationSeconds);
+            const {encryptedBytes, readTokenHash, id} = await encryptFile(
                 files.length > 1 ? await multiFile!.buildZip(files) : files[0],
+                token,
                 passphrase,
             );
             isEncrypting = false;
@@ -242,6 +245,7 @@ if (form) {
             const {burnToken, burnTokenHash} = await createBurnToken();
             const data = await saveFile(
                 encryptedBytes,
+                id,
                 readTokenHash,
                 burnTokenHash,
                 durationSeconds,
@@ -252,14 +256,14 @@ if (form) {
                     updateSubmit();
                 },
             );
-            if (data.status === 'ok' && data.newId) {
+            if (data.status === 'ok') {
                 // Lazy so the my-secrets store stays off the file page's initial load.
                 void import('../lib/mySecrets.js')
                     .then(({recordSecret}) =>
-                        recordSecret({id: data.newId, kind: 'file', durationSeconds, views: selectedViews, burnToken}))
+                        recordSecret({id, kind: 'file', durationSeconds, views: selectedViews, burnToken}))
                     .catch(() => {});
                 if (files.length > 1) multiFile!.reportMultiFileSent();
-                const link = `${window.location.origin}/f/#${randomKey}${data.newId}`;
+                const link = `${window.location.origin}/f/#${token}`;
                 isEncrypting = false;
                 isUploading = false;
                 uploadProgress = 0;
@@ -274,8 +278,13 @@ if (form) {
                 return;
             }
             setNote(text.linkFailed ?? 'Could not create the file link. Please try again.');
-        } catch {
-            setNote(text.uploadFailed ?? 'Could not encrypt or upload the file. Please try again.');
+        } catch (error) {
+            const saveStatus = (error as {saveStatus?: string}).saveStatus;
+            setNote(saveStatus === 'clock'
+                ? text.clockError ?? 'Your device clock seems off. Fix it and try again.'
+                : saveStatus === 'exists'
+                    ? text.linkFailed ?? 'Could not create the file link. Please try again.'
+                    : text.uploadFailed ?? 'Could not encrypt or upload the file. Please try again.');
         }
         isEncrypting = false;
         isUploading = false;

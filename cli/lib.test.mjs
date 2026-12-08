@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 
 import {cancelSecretRequest, createSecretLink, createSecretRequest, getRequestStatus, revealSecret, run, waitForAnswer} from './lib.mjs';
-import {hashReadToken, hashSecretKey} from './protocol.mjs';
+import {createShortToken, encryptShortSecretBytes, encryptShortSecretMessage, hashReadToken, hashSecretKey} from './protocol.mjs';
 import {decryptRequestNote, deriveRequestAuth, encryptRequestAnswer, parseRequestLink} from './requestProtocol.mjs';
 const chunkBytes = 4 * 1024 * 1024;
 
@@ -686,6 +686,85 @@ test('createSecretLink and revealSecret round-trip through the API protocol', as
     });
 
     assert.equal(decryptedSecret, 'round-trip secret');
+});
+
+test('revealSecret opens a 24-char short link with the derived id and read token', async () => {
+    const token = createShortToken(86400);
+    const sealed = await encryptShortSecretMessage('short secret', token);
+
+    const {secret} = await revealSecret({
+        link: `https://1time.io/v/#${token}`,
+        fetchImpl: async (_url, options) => {
+            const requestBody = JSON.parse(options.body);
+            assert.equal(requestBody.id, sealed.id);
+            assert.equal(requestBody.hashedKey, sealed.hashedKey);
+            return {ok: true, json: async () => ({status: 'ok', cryptedMessage: sealed.encryptedMessage})};
+        },
+    });
+
+    assert.equal(secret, 'short secret');
+});
+
+test('revealSecret asks for a passphrase on a protected short link', async () => {
+    const token = createShortToken(86400);
+    const sealed = await encryptShortSecretMessage('short secret', token, 'phrase');
+
+    await assert.rejects(revealSecret({
+        link: `https://1time.io/v/#${token}`,
+        fetchImpl: async (_url, options) => {
+            assert.equal(JSON.parse(options.body).id, sealed.id);
+            return {ok: true, json: async () => ({status: 'wrong key'})};
+        },
+    }), /requires a passphrase/);
+});
+
+test('a short link outside its window is reported as read or expired without a request', async () => {
+    const token = createShortToken(86400, Date.now() - 10 * 86400000);
+
+    await assert.rejects(revealSecret({
+        link: `https://1time.io/v/#${token}`,
+        fetchImpl: async () => assert.fail('no request may be sent'),
+    }), /already been read or has expired/);
+
+    const stderr = createWritableCapture();
+    const exitCode = await run(['read-file', `https://1time.io/f/#${token}`], {
+        stdin: createStdin('', true),
+        stdout: createWritableCapture().stream,
+        stderr: stderr.stream,
+        env: {},
+        fetchImpl: async () => assert.fail('no request may be sent'),
+    });
+    assert.notEqual(exitCode, 0);
+    assert.match(stderr.getOutput(), /already been downloaded or has expired/);
+});
+
+test('read-file downloads a protected short file link', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), '1time-cli-output-'));
+    const token = createShortToken(86400);
+    const meta = new TextEncoder().encode(JSON.stringify({name: 'short.txt', type: 'text/plain', size: 5}));
+    const packed = new Uint8Array(4 + meta.length + 5);
+    new DataView(packed.buffer).setUint32(0, meta.length);
+    packed.set(meta, 4);
+    packed.set(new TextEncoder().encode('hello'), 4 + meta.length);
+    const sealed = await encryptShortSecretBytes(packed, token, 'phrase');
+
+    const stdout = createWritableCapture();
+    const exitCode = await run(['read-file', `https://1time.io/f/#${token}`, '--passphrase', 'phrase'], {
+        stdin: createStdin('', true),
+        stdout: stdout.stream,
+        stderr: createWritableCapture().stream,
+        env: {},
+        cwd: outputDir,
+        fetchImpl: async (_url, options) => {
+            const requestBody = JSON.parse(options.body);
+            assert.equal(requestBody.id, sealed.id);
+            assert.equal(requestBody.hashedKey, sealed.hashedKey);
+            return new Response(sealed.encryptedBytes, {status: 200, headers: {'Content-Type': 'application/octet-stream'}});
+        },
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(await readFile(stdout.getOutput().trim(), 'utf8'), 'hello');
 });
 
 test('run send-file uploads a file and prints the created file link', async () => {

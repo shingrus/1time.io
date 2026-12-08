@@ -283,7 +283,7 @@ export const blogPosts: BlogPost[] = [
                 "headline": "What Is HKDF and Why We Use It for End-to-End Encryption",
                 "description": "A plain-language explanation of HKDF and how 1time.io uses it to separate encryption keys from server-side auth tokens.",
                 "datePublished": "2026-03-21",
-                "dateModified": "2026-05-23",
+                "dateModified": "2026-12-08",
                 "author": {
                     "@type": "Person",
                     "name": "Igor Ermakov",
@@ -868,7 +868,7 @@ export const blogPosts: BlogPost[] = [
                 "headline": "Quantum-Safe Password Sharing — Why 1time.io Uses No RSA or ECC",
                 "description": "Most secret sharing tools rely on RSA or ECC, which quantum computers will break. 1time.io uses pure symmetric encryption (AES-256-GCM + HKDF) — quantum-safe password sharing with no asymmetric cryptography to attack.",
                 "datePublished": "2026-04-01",
-                "dateModified": "2026-04-01",
+                "dateModified": "2026-12-08",
                 "author": {
                     "@type": "Person",
                     "name": "Igor Ermakov",
