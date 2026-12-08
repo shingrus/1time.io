@@ -2,26 +2,31 @@
 globalThis.crypto ??= require('node:crypto').webcrypto;
 
 const {
-    getRandomString,
-    encryptSecretMessage,
-    buildSecretLink,
-    ProtocolConstants,
+    createShortToken,
+    encryptShortSecretMessage,
+    shortSaveSchemeVersion,
 } = require('../lib/protocol.js');
 
 const ORIGIN = process.env.ONETIME_ORIGIN || 'https://1time.io';
 
-// Mirrors frontend/src/lib/util.js -> createSecretLink(), with z.request in
-// place of fetch. Encryption happens here (on Zapier), so the 1time server only
-// ever receives ciphertext + SHA-256 of the read token — never the token itself,
-// which means the stored record cannot read or destroy the secret. The key stays
-// in the URL fragment.
+const failures = {
+    clock: ['Your Zapier clock seems off, try again later', 'ClockSkew'],
+    exists: ['1time could not create the link, try again', 'IdTaken'],
+    error: [
+        'The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.',
+        'SaveRefused',
+    ],
+};
+
+// Mirrors frontend/src/lib/createSecretLink.js, with z.request in place of fetch.
+// Encryption happens here (on Zapier), so the 1time server only ever receives
+// ciphertext, the derived id and SHA-256 of the read token. The token stays in the URL fragment.
 const perform = async (z, bundle) => {
     const {secret, passphrase, duration_days} = bundle.inputData;
 
-    const randomKey = getRandomString(ProtocolConstants.randomKeyLen);
-    const fullSecretKey = (passphrase || '') + randomKey; // passphrase first, then key
-    // v3: upload SHA-256(readToken), never the token. See protocol.mjs.
-    const {encryptedMessage, readTokenHash} = await encryptSecretMessage(secret, fullSecretKey);
+    const duration = Number(duration_days || 1) * 86400; // API expects seconds
+    const token = createShortToken(duration);
+    const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token, passphrase || '');
 
     const response = await z.request({
         url: `${ORIGIN}/api/saveSecret?src=zap`,
@@ -30,19 +35,21 @@ const perform = async (z, bundle) => {
         body: {
             secretMessage: encryptedMessage,
             readTokenHash,
-            v: ProtocolConstants.saveSchemeVersion,
-            duration: Number(duration_days || 1) * 86400, // API expects seconds
+            id,
+            v: shortSaveSchemeVersion,
+            duration,
         },
     });
 
     const data = response.data;
-    if (!data || data.status !== 'ok' || !data.newId || data.newId === '0') {
-        throw new z.errors.Error('1time failed to store the secret', 'SaveFailed', 502);
+    if (!data || data.status !== 'ok' || data.newId !== id) {
+        const [message, code] = failures[data && data.status] || ['1time failed to store the secret', 'SaveFailed'];
+        throw new z.errors.Error(message, code, 502);
     }
 
     return {
-        link: buildSecretLink(ORIGIN, randomKey, data.newId), // ORIGIN/v/#<key><id>
-        id: data.newId,
+        link: `${ORIGIN}/v/#${token}`,
+        id,
     };
 };
 
@@ -82,7 +89,7 @@ module.exports = {
             },
         ],
         perform,
-        sample: {link: 'https://1time.io/v/#xxxxxxxxxxxxxxxxxxxxNEWID', id: 'NEWID'},
+        sample: {link: 'https://1time.io/v/#xxxxxxxxxxxxxxxxxxxxxxAB', id: 'ABxxxxxxxxxxxxxxxxxxxxxx'},
         outputFields: [
             {key: 'link', label: 'One-Time Link'},
             {key: 'id', label: 'Secret ID'},

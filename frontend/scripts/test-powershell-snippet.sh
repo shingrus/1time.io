@@ -36,3 +36,12 @@ check_same "snippet link read by CLI" "$text" "$(node "$cli" read "$link" 2>/dev
 
 link=$(printf '%s' "$text" | node "$cli" send --host "$api_origin")
 check_same "CLI link read by snippet" "$text" "$(run_pwsh -ApiOrigin "$api_origin" -ReadLink "$link")"
+
+link=$(run_pwsh -ApiOrigin "$api_origin" -CreateOnly "$text")
+check_same "snippet link fragment has 24 characters" 24 "$(printf '%s' "${link#*#}" | wc -c | tr -d ' ')"
+check_same "snippet link read by CLI again" "$text" "$(node "$cli" read "$link" 2>/dev/null)"
+
+link=$(run_pwsh -ApiOrigin "$api_origin" -CreateOnly "$text" -Passphrase "correct horse")
+if node "$cli" read "$link" >/dev/null 2>&1; then echo "FAIL CLI read a passphrase link without the passphrase"; exit 1; fi
+echo "PASS CLI refuses a passphrase link without the passphrase"
+check_same "snippet passphrase link read by snippet" "$text" "$(run_pwsh -ApiOrigin "$api_origin" -ReadLink "$link" -Passphrase "correct horse")"

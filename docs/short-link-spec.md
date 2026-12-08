@@ -1,6 +1,6 @@
 # Short link format (spec)
 
-Status: steps 1 (read everywhere), 2 (the website creates new links) and the first part of step 3 (the CLI, with the MCP server, and the Chrome extension create new links) are implemented, and `agent-spec.md`, `/developers` and `llms.txt` describe creating short links (the snippets on `/developers` follow in a separate change); the Zapier app and the blog posts' remaining copy are not updated.
+Status: all three steps are implemented: read everywhere, the website, the CLI (with the MCP server), the Chrome extension, the Zapier app and the PowerShell and Apps Script snippets on `/developers` create new links; `agent-spec.md`, `/developers` and `llms.txt` describe them. Request links stay at 120 bits.
 
 ## Goal
 
@@ -88,7 +88,7 @@ response was lost gets `exists` for its own save. On `clock` it tells the
 user to check the device clock, as the request page does.
 
 A save without `id` takes the old path with a server-generated 22-character id.
-That path stays for old CLIs and extensions, the Zapier app and clients built
+That path stays for old CLIs, extensions and Zapier apps and clients built
 from the public spec.
 
 `/api/get`, `/api/getFile`, `/api/secretStatus` and `/api/burn` accept 24-character
@@ -158,7 +158,7 @@ AES-256-GCM, but the strength is that of the key in the link.
    derived from the token, so `show-link-ready.ts` derives it for short links). The log analysis and the Sheets export must
    learn the new answer sizes (31-byte `exists`, 50-byte `ok` with a 24-character
    id).
-3. **After that:** CLI (with the MCP server) and the Chrome extension create new links, with no fallback to old links: a server that refuses `id` with `v: 4` (an old self-hosted one answers `{"status":"error","newId":"0"}`) makes them fail with "The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet." (a current server gives the same `error` answer for oversized input). Then the Zapier app does. Request links stay at 120 bits. `agent-spec.md`,
+3. **After that:** CLI (with the MCP server) and the Chrome extension create new links, with no fallback to old links: a server that refuses `id` with `v: 4` (an old self-hosted one answers `{"status":"error","newId":"0"}`) makes them fail with "The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet." (a current server gives the same `error` answer for oversized input). The Zapier app and the PowerShell and Apps Script snippets do the same. Request links stay at 120 bits. `agent-spec.md`,
    `llms.txt`, `/developers`, AGENTS.md and the HKDF and quantum blog posts
    describe the new format and carry the corrected strength claims (done).
 
