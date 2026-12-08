@@ -8,6 +8,7 @@ import {
     ProtocolConstants,
     buildSecretLink,
     decryptSecretMessage,
+    decryptShortSecretMessage,
     encryptSecretMessage,
     getRandomString,
     hashSecretKey,
@@ -81,22 +82,40 @@ test('createOneTimeLink repeats a 503 retry answer, then succeeds with the same 
     assert.deepEqual(calls[0].body, calls[2].body);
 });
 
-test('createOneTimeLink does not retry a bare 503, exists, or a wrong id', async () => {
-    for (const answer of [
-        {ok: false, status: 503, json: async () => null},
-        {ok: true, status: 200, json: async () => ({status: 'exists'})},
-        {ok: true, status: 200, json: async () => ({status: 'ok', newId: 'x'.repeat(24)})},
+test('createOneTimeLink fails once, with the right message, on a bare 503, exists or a wrong id', async () => {
+    for (const [answer, message] of [
+        [() => ({ok: false, status: 503, json: async () => null}), /HTTP 503/],
+        [() => ({ok: true, status: 200, json: async () => ({status: 'exists'})}), /Could not create the link/],
+        [() => ({ok: true, status: 200, json: async () => ({status: 'ok', newId: 'x'.repeat(24)})}), /rejected the secret/],
     ]) {
         const calls = [];
         saveWith(calls, answer);
-        await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600, '', 1, [1, 1, 1]));
+        await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600, '', 1, [1, 1, 1]), message);
         assert.equal(calls.length, 1);
     }
+});
+
+test('createOneTimeLink gives up after three repeats of an endless 503 retry', async () => {
+    const calls = [];
+    saveWith(calls, () => ({ok: false, status: 503, json: async () => ({status: 'retry'})}));
+    await assert.rejects(createOneTimeLink('https://1time.io', 'secret', 3600, '', 1, [1, 1, 1]), /HTTP 503/);
+    assert.equal(calls.length, 4);
+});
+
+test('createOneTimeLink encrypts under token plus passphrase and sends exactly the documented fields', async () => {
+    const calls = [];
+    saveWith(calls, (body) => ({ok: true, status: 200, json: async () => ({status: 'ok', newId: body.id})}));
+    const link = await createOneTimeLink('https://1time.io', 'with pass', 3600, 'pass');
+    const token = new URL(link).hash.slice(1);
+
+    assert.deepEqual(Object.keys(calls[0].body).sort(), ['duration', 'id', 'readTokenHash', 'secretMessage', 'v']);
+    assert.equal(await decryptShortSecretMessage(calls[0].body.secretMessage, token, 'pass'), 'with pass');
+    await assert.rejects(decryptShortSecretMessage(calls[0].body.secretMessage, token, ''));
 });
 
 test('createOneTimeLink says the clock is off and that an old server must be updated', async () => {
     saveWith([], {status: 'clock', newId: '0'});
     await assert.rejects(createOneTimeLink('https://1time.io', 's', 3600), /device clock/);
     saveWith([], {status: 'error', newId: '0'});
-    await assert.rejects(createOneTimeLink('https://1time.io', 's', 3600), /self-hosted, update it/);
+    await assert.rejects(createOneTimeLink('https://1time.io', 's', 3600), /too large, or the server, if self-hosted/);
 });

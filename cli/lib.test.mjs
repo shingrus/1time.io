@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 
 import {cancelSecretRequest, createSecretLink, createSecretRequest, getRequestStatus, revealSecret, run, waitForAnswer} from './lib.mjs';
-import {createShortToken, encryptShortSecretBytes, encryptShortSecretMessage, hashReadToken, hashSecretKey} from './protocol.mjs';
+import {createShortToken, encryptSecretBytes, encryptSecretMessage, encryptShortSecretBytes, encryptShortSecretMessage, getRandomString, hashReadToken, hashSecretKey} from './protocol.mjs';
 import {decryptRequestNote, deriveRequestAuth, encryptRequestAnswer, parseRequestLink} from './requestProtocol.mjs';
 const chunkBytes = 4 * 1024 * 1024;
 
@@ -94,7 +94,7 @@ test('run send prefers stdin over env and prints the created link', async () => 
     assert.equal(stderr.getOutput(), '');
     assert.equal(requestBody.duration, 86400);
     assert.match(stdout.getOutput(), /^https:\/\/1time\.example\/v\/#/);
-    });
+});
 
 test('run send warns when the secret is passed as a positional argv argument', async () => {
     const stdout = createWritableCapture();
@@ -659,17 +659,21 @@ test('createSecretLink gives up after three repeats and never retries a bare 503
         return {calls, message: error.message};
     };
 
-    assert.equal((await attempts(() => new Response(JSON.stringify({status: 'retry'}), {status: 503}))).calls, 4);
-    assert.equal((await attempts(() => new Response('', {status: 503}))).calls, 1);
-    assert.match((await attempts(() => new Response(JSON.stringify({status: 'exists'}), {status: 200}))).message, /Could not create the link/);
-    assert.equal((await attempts(() => new Response(JSON.stringify({status: 'ok', newId: 'x'.repeat(24)}), {status: 200}))).calls, 1);
+    const endless = await attempts(() => new Response(JSON.stringify({status: 'retry'}), {status: 503}));
+    assert.deepEqual(endless, {calls: 4, message: 'Request failed with status 503'});
+    assert.deepEqual(await attempts(() => new Response('', {status: 503})), {calls: 1, message: 'Request failed with status 503'});
+    assert.deepEqual(await attempts(() => new Response(JSON.stringify({status: 'exists'}), {status: 200})), {calls: 1, message: 'Could not create the link. Try again.'});
+    assert.deepEqual(
+        await attempts(() => new Response(JSON.stringify({status: 'ok', newId: 'x'.repeat(24)}), {status: 200})),
+        {calls: 1, message: 'Failed to create secret link'},
+    );
 });
 
 test('createSecretLink reports a wrong clock and a server that does not know short links', async () => {
     const answer = (body) => createSecretLink({secret: 'x', fetchImpl: async () => new Response(JSON.stringify(body), {status: 200})}).catch((error) => error.message);
 
     assert.match(await answer({status: 'clock', newId: '0'}), /device clock seems off/);
-    assert.match(await answer({status: 'error', newId: '0'}), /self-hosted, update it to a version that supports short links/);
+    assert.match(await answer({status: 'error', newId: '0'}), /too large, or the server, if self-hosted, does not support short links yet/);
 });
 
 test('run read reports the remaining views on stderr', async () => {
@@ -1147,6 +1151,13 @@ test('send-file splits a large file into fixed-size chunks and read-file reassem
 
     assert.deepEqual(server.requests.map(({params}) => [params.get('i'), params.get('n')]), [['0', '3'], ['1', '3'], ['2', '3']]);
     assert.equal(new Set(server.requests.map(({params}) => params.get('u'))).size, 1);
+    const token = sendStdout.getOutput().trim().split('#')[1];
+    for (const {url, form} of server.requests) {
+        assert.equal(url.includes(token.slice(0, 22)), false);
+        for (const value of form.values()) {
+            assert.equal(typeof value === 'string' && value.includes(token.slice(0, 22)), false);
+        }
+    }
     assert.equal(new Set(server.requests.map(({form}) => form.get('id'))).size, 1);
     assert.deepEqual(server.requests.map(({form}) => form.get('v')), ['4', '4', '4']);
     const sizes = await Promise.all(server.requests.map(({form}) => form.get('file').size));
@@ -1241,7 +1252,7 @@ test('send-file tells the user to update a server that refuses short links, with
 
     assert.equal(exitCode, 1);
     assert.equal(calls, 1);
-    assert.match(stderr.getOutput(), /self-hosted, update it to a version that supports short links/);
+    assert.match(stderr.getOutput(), /too large, or the server, if self-hosted, does not support short links yet/);
 });
 
 test('send-file reports a wrong clock, a taken id and a different final id without re-uploading', async () => {
@@ -1335,8 +1346,110 @@ test('send-file fails on an error body or a finished upload without an id', asyn
         });
         assert.equal(exitCode, 1, JSON.stringify(body));
         assert.equal(calls, 1, JSON.stringify(body));
-        assert.match(stderr.getOutput(), body.status === 'error' ? /update it/ : /Failed to create file link/);
+        assert.match(stderr.getOutput(), body.status === 'error' ? /does not support short links yet/ : /Failed to create file link/);
     }
+});
+
+test('send-file repeats a chunk that gets 503 retry at completion', async () => {
+    const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
+    const sourcePath = join(sourceDir, 'large.bin');
+    await writeFile(sourcePath, randomBytes(chunkBytes + 10));
+
+    const server = createChunkServer();
+    let refused = 0;
+    const exitCode = await run(['send-file', sourcePath], {
+        stdin: createStdin('', true),
+        stdout: createWritableCapture().stream,
+        stderr: createWritableCapture().stream,
+        env: {},
+        retryDelaysMs: [0, 0],
+        fetchImpl: async (url, options) => {
+            if (new URL(url).searchParams.get('i') === '1' && refused++ === 0) {
+                return new Response(JSON.stringify({status: 'retry'}), {status: 503});
+            }
+            return server.fetchImpl(url, options);
+        },
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(refused, 2);
+});
+
+test('send-file blames the server only for a 400 on the first chunk', async () => {
+    const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
+    const sourcePath = join(sourceDir, 'large.bin');
+    await writeFile(sourcePath, randomBytes(chunkBytes + 10));
+
+    const server = createChunkServer();
+    const stderr = createWritableCapture();
+    const exitCode = await run(['send-file', sourcePath], {
+        stdin: createStdin('', true),
+        stdout: createWritableCapture().stream,
+        stderr: stderr.stream,
+        env: {},
+        retryDelaysMs: [0, 0],
+        fetchImpl: async (url, options) => {
+            if (new URL(url).searchParams.get('i') === '1') {
+                return new Response(JSON.stringify({status: 'error'}), {status: 400});
+            }
+            return server.fetchImpl(url, options);
+        },
+    });
+
+    assert.equal(exitCode, 1);
+    assert.match(stderr.getOutput(), /status 400/);
+    assert.doesNotMatch(stderr.getOutput(), /short links/);
+});
+
+test('revealSecret still reads a legacy 42-character link', async () => {
+    const randomKey = getRandomString(20);
+    const id = getRandomString(22);
+    const sealed = await encryptSecretMessage('legacy secret', randomKey);
+    let sentHashedKey;
+
+    const {secret} = await revealSecret({
+        link: `https://1time.io/v/#${randomKey}${id}`,
+        fetchImpl: async (_url, options) => {
+            const body = JSON.parse(options.body);
+            assert.equal(body.id, id);
+            sentHashedKey = body.hashedKey;
+            return {ok: true, json: async () => ({status: 'ok', cryptedMessage: sealed.encryptedMessage})};
+        },
+    });
+
+    assert.equal(secret, 'legacy secret');
+    assert.equal(sha256Hex(sentHashedKey), sealed.readTokenHash);
+});
+
+test('read-file still reads a legacy 42-character file link with a passphrase', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), '1time-cli-output-'));
+    const randomKey = getRandomString(20);
+    const id = getRandomString(22);
+    const content = Buffer.from('legacy file body');
+    const meta = Buffer.from(JSON.stringify({name: 'legacy.txt', type: 'text/plain', size: content.length}));
+    const packed = Buffer.concat([Buffer.alloc(4), meta, content]);
+    packed.writeUInt32BE(meta.length, 0);
+    const sealed = await encryptSecretBytes(new Uint8Array(packed), `pw${randomKey}`);
+    let sentHashedKey;
+
+    const stdout = createWritableCapture();
+    const exitCode = await run(['read-file', '--passphrase', 'pw', `https://1time.io/f/#${randomKey}${id}`], {
+        stdin: createStdin('', true),
+        stdout: stdout.stream,
+        stderr: createWritableCapture().stream,
+        env: {},
+        cwd: outputDir,
+        fetchImpl: async (_url, options) => {
+            const body = JSON.parse(options.body);
+            assert.equal(body.id, id);
+            sentHashedKey = body.hashedKey;
+            return new Response(sealed.encryptedBytes, {status: 200, headers: {'Content-Type': 'application/octet-stream'}});
+        },
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(sha256Hex(sentHashedKey), sealed.readTokenHash);
+    assert.deepEqual(await readFile(stdout.getOutput().trim()), content);
 });
 
 const requestHost = '1time.example';

@@ -147,7 +147,7 @@ export async function createOneTimeLink(origin, secret, expiresInSeconds, passph
         throw new Error('Could not create the link. Try again.');
     }
     if (data.status === 'error') {
-        throw new Error('The server refused the save. If it is self-hosted, update it to a version that supports short links.');
+        throw new Error('The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.');
     }
     throw new Error('The server rejected the secret.');
 }

@@ -215,33 +215,7 @@ async function postJson({origin, path, payload, fetchImpl, client = defaultClien
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 const isExplicitRetry = (error) => error.status === 503 && error.body?.status === 'retry';
 
-async function postJsonWithExplicitRetry(args, {tries, retryDelayMs}) {
-    for (let attempt = 1; ; attempt++) {
-        try {
-            return await postJson(args);
-        } catch (error) {
-            if (attempt >= tries || !isExplicitRetry(error)) {
-                throw error;
-            }
-            await delay(retryDelayMs);
-        }
-    }
-}
-
-function saveFailure(status) {
-    switch (status) {
-        case 'clock':
-            return new Error('Your device clock seems off. Fix it and try again.');
-        case 'exists':
-            return new Error('Could not create the link. Try again.');
-        case 'error':
-            return new Error('The server refused the save. If it is self-hosted, update it to a version that supports short links.');
-        default:
-            return new Error('Failed to create secret link');
-    }
-}
-
-async function postSaveSecret(args, retryDelaysMs) {
+async function postJsonWithExplicitRetry(args, {tries, retryDelayMs, retryDelaysMs = Array(tries - 1).fill(retryDelayMs)}) {
     for (let attempt = 0; ; attempt++) {
         try {
             return await postJson(args);
@@ -254,11 +228,24 @@ async function postSaveSecret(args, retryDelaysMs) {
     }
 }
 
+function saveFailure(status, kind = 'secret') {
+    switch (status) {
+        case 'clock':
+            return new Error('Your device clock seems off. Fix it and try again.');
+        case 'exists':
+            return new Error('Could not create the link. Try again.');
+        case 'error':
+            return new Error('The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.');
+        default:
+            return new Error(`Failed to create ${kind} link`);
+    }
+}
+
 export async function createSecretLink({host, secret, expiresInSeconds = defaultExpiresInSeconds, views = defaultViews, fetchImpl, client, retryDelaysMs = saveRetryDelaysMs}) {
     const origin = normalizeOrigin(host || ProtocolConstants.defaultHost);
     const token = createShortToken(expiresInSeconds);
     const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token);
-    const data = await postSaveSecret({
+    const data = await postJsonWithExplicitRetry({
         origin,
         path: 'saveSecret',
         payload: {
@@ -271,7 +258,7 @@ export async function createSecretLink({host, secret, expiresInSeconds = default
         },
         fetchImpl,
         client,
-    }, retryDelaysMs);
+    }, {retryDelaysMs});
 
     if (data.status !== 'ok' || data.newId !== id) {
         throw saveFailure(data.status);
@@ -352,7 +339,7 @@ async function postFileChunk({url, buildBody, fetchImpl, retryDelaysMs, isFirstC
         if (response.ok) {
             const data = await response.json();
             if (data.status !== 'ok') {
-                throw saveFailure(data.status);
+                throw saveFailure(data.status, 'file');
             }
             return data;
         }
