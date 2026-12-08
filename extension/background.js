@@ -1,10 +1,9 @@
 import {
-    ProtocolConstants,
     buildApiUrl,
-    buildSecretLink,
-    encryptSecretMessage,
-    getRandomString,
+    createShortToken,
+    encryptShortSecretMessage,
     normalizeOrigin,
+    shortSaveSchemeVersion,
 } from './protocol.mjs';
 import {SettingsDefaults} from './settings.mjs';
 
@@ -90,10 +89,9 @@ async function copyToClipboard(text) {
     return copied === true;
 }
 
-async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = '', views = 1) {
-    const randomKey = getRandomString(ProtocolConstants.randomKeyLen);
-    // v3: upload SHA-256(readToken), never the token. See protocol.mjs.
-    const {encryptedMessage, readTokenHash} = await encryptSecretMessage(secret, passphrase + randomKey);
+export async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = '', views = 1) {
+    const token = createShortToken(expiresInSeconds);
+    const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token, passphrase);
 
     let response;
     try {
@@ -103,7 +101,8 @@ async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = 
             body: JSON.stringify({
                 secretMessage: encryptedMessage,
                 readTokenHash,
-                v: ProtocolConstants.saveSchemeVersion,
+                id,
+                v: shortSaveSchemeVersion,
                 duration: expiresInSeconds,
                 ...(views !== 1 && {views}),
             }),
@@ -123,11 +122,19 @@ async function createOneTimeLink(origin, secret, expiresInSeconds, passphrase = 
     }
 
     const data = await response.json().catch(() => ({}));
-    if (data.status !== 'ok' || !data.newId) {
-        throw new Error('The server rejected the secret.');
+    if (data.status === 'ok' && data.newId === id) {
+        return `${origin}/v/#${token}`;
     }
-
-    return buildSecretLink(origin, randomKey, data.newId);
+    if (data.status === 'clock') {
+        throw new Error('Your device clock seems off. Fix it and try again.');
+    }
+    if (data.status === 'exists') {
+        throw new Error('Could not create the link. Try again.');
+    }
+    if (data.status === 'error') {
+        throw new Error('The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.');
+    }
+    throw new Error('The server rejected the secret.');
 }
 
 async function createAndCopyLink(secret, passphrase, views) {

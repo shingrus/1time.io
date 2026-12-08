@@ -5,19 +5,20 @@ import {basename, parse, resolve} from 'node:path';
 import {
     ProtocolConstants,
     buildApiUrl,
-    buildSecretLink,
+    createShortToken,
     decryptSecretBytes,
     decryptSecretMessage,
     decryptShortSecretBytes,
     decryptShortSecretMessage,
     deriveShortLink,
-    encryptSecretBytes,
-    encryptSecretMessage,
+    encryptShortSecretBytes,
+    encryptShortSecretMessage,
     getRandomString,
     hashSecretKey,
     isShortLinkInWindow,
     normalizeOrigin,
     parseSecretLink,
+    shortSaveSchemeVersion,
 } from './protocol.mjs';
 import {buildRequestLink, createRequestKeys, encryptRequestNote} from './requestProtocol.mjs';
 
@@ -226,21 +227,31 @@ async function postJsonWithExplicitRetry(args, {tries, retryDelayMs}) {
     }
 }
 
+function saveFailure(status, kind = 'secret') {
+    switch (status) {
+        case 'clock':
+            return new Error('Your device clock seems off. Fix it and try again.');
+        case 'exists':
+            return new Error('Could not create the link. Try again.');
+        case 'error':
+            return new Error('The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.');
+        default:
+            return new Error(`Failed to create ${kind} link`);
+    }
+}
+
 export async function createSecretLink({host, secret, expiresInSeconds = defaultExpiresInSeconds, views = defaultViews, fetchImpl, client}) {
     const origin = normalizeOrigin(host || ProtocolConstants.defaultHost);
-    const generatedKey = getRandomString(ProtocolConstants.randomKeyLen);
-    //left for later passphrase
-    // v3 uploads SHA-256(readToken) rather than the token, so neither this
-    // request nor the server's stored record can be used to read or destroy the
-    // secret. Reading is unchanged: the recipient still sends the token itself.
-    const {encryptedMessage, readTokenHash} = await encryptSecretMessage(secret, generatedKey);
+    const token = createShortToken(expiresInSeconds);
+    const {encryptedMessage, readTokenHash, id} = await encryptShortSecretMessage(secret, token);
     const data = await postJson({
         origin,
         path: 'saveSecret',
         payload: {
             secretMessage: encryptedMessage,
             readTokenHash,
-            v: ProtocolConstants.saveSchemeVersion,
+            id,
+            v: shortSaveSchemeVersion,
             duration: expiresInSeconds,
             views,
         },
@@ -248,11 +259,11 @@ export async function createSecretLink({host, secret, expiresInSeconds = default
         client,
     });
 
-    if (data.status !== 'ok' || !data.newId) {
-        throw new Error('Failed to create secret link');
+    if (data.status !== 'ok' || data.newId !== id) {
+        throw saveFailure(data.status);
     }
 
-    return buildSecretLink(origin, generatedKey, data.newId);
+    return `${origin}/v/#${token}`;
 }
 
 function packFilePayload(meta, fileBytes) {
@@ -290,10 +301,6 @@ function unpackFilePayload(decryptedBytes) {
     };
 }
 
-function buildFileLink(origin, randomString, newId) {
-    return `${normalizeOrigin(origin)}/f/#${randomString}${newId}`;
-}
-
 async function writeFileToAvailablePath(targetPath, fileBytes) {
     for (let attempt = 0; attempt < 1000; attempt++) {
         const {dir, name, ext} = parse(targetPath);
@@ -313,7 +320,7 @@ async function writeFileToAvailablePath(targetPath, fileBytes) {
     throw new Error(`Failed to allocate output path for ${targetPath}`);
 }
 
-async function postFileChunk({url, buildBody, fetchImpl, retryDelaysMs}) {
+async function postFileChunk({url, buildBody, fetchImpl, retryDelaysMs, isFirstChunk}) {
     let lastError;
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
         if (attempt > 0) {
@@ -331,13 +338,16 @@ async function postFileChunk({url, buildBody, fetchImpl, retryDelaysMs}) {
         if (response.ok) {
             const data = await response.json();
             if (data.status !== 'ok') {
-                throw new Error('Failed to create file link');
+                throw saveFailure(data.status, 'file');
             }
             return data;
         }
 
         lastError = new Error(`Request failed with status ${response.status}`);
         if (!isRetryableStatus(response.status)) {
+            if (isFirstChunk && response.status === 400 && (await readJsonBody(response))?.status === 'error') {
+                throw saveFailure('error');
+            }
             throw lastError;
         }
     }
@@ -354,16 +364,16 @@ async function createFileLink({host, filePath, passphrase = '', expiresInSeconds
         size: fileBytes.length,
     };
     const packed = packFilePayload(meta, fileBytes);
-    const randomKey = getRandomString(ProtocolConstants.randomKeyLen);
-    const fullSecretKey = `${passphrase}${randomKey}`;
-    const {encryptedBytes, readTokenHash} = await encryptSecretBytes(packed, fullSecretKey);
+    const token = createShortToken(expiresInSeconds);
+    const {encryptedBytes, readTokenHash, id} = await encryptShortSecretBytes(packed, token, passphrase);
     const uploadId = getRandomString(ProtocolConstants.storageIdLen);
     const chunkCount = Math.max(1, Math.ceil(encryptedBytes.length / fileChunkBytes));
 
     const buildForm = (bytes) => () => {
         const formData = new FormData();
+        formData.append('id', id);
         formData.append('readTokenHash', readTokenHash);
-        formData.append('v', String(ProtocolConstants.saveSchemeVersion));
+        formData.append('v', String(shortSaveSchemeVersion));
         formData.append('duration', String(expiresInSeconds));
         if (views !== 1) {
             formData.append('views', String(views));
@@ -381,24 +391,15 @@ async function createFileLink({host, filePath, passphrase = '', expiresInSeconds
             buildBody: buildForm(chunk),
             fetchImpl,
             retryDelaysMs,
+            isFirstChunk: index === 0,
         });
-        if (data.newId && index < chunkCount - 1) {
-            // Only a pre-chunking server answers an early slice with an id.
-            data = await postFileChunk({
-                url: apiUrl(origin, 'saveFile'),
-                buildBody: buildForm(encryptedBytes),
-                fetchImpl,
-                retryDelaysMs,
-            });
-            break;
-        }
     }
 
-    if (!data.newId) {
+    if (data.newId !== id) {
         throw new Error('Failed to create file link');
     }
 
-    return buildFileLink(origin, randomKey, data.newId);
+    return `${origin}/f/#${token}`;
 }
 
 async function readFileLink({host, link, passphrase = '', outPath, cwd = process.cwd(), fetchImpl}) {

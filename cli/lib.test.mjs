@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 
 import {cancelSecretRequest, createSecretLink, createSecretRequest, getRequestStatus, revealSecret, run, waitForAnswer} from './lib.mjs';
-import {createShortToken, encryptShortSecretBytes, encryptShortSecretMessage, hashReadToken, hashSecretKey} from './protocol.mjs';
+import {createShortToken, encryptSecretBytes, encryptSecretMessage, encryptShortSecretBytes, encryptShortSecretMessage, getRandomString, hashReadToken, hashSecretKey} from './protocol.mjs';
 import {decryptRequestNote, deriveRequestAuth, encryptRequestAnswer, parseRequestLink} from './requestProtocol.mjs';
 const chunkBytes = 4 * 1024 * 1024;
 
@@ -39,7 +39,7 @@ function createWritableCapture() {
 // Stands in for /api/saveFile's chunked path: answers {"status":"ok"} per
 // chunk and the id only for the last one, and keeps the stored ciphertext.
 // Fields come from the multipart body; u, i and n from the query.
-function createChunkServer(newId = 'serverFile123456789abc') {
+function createChunkServer(newId) {
     const chunks = [];
     const requests = [];
     return {
@@ -52,7 +52,7 @@ function createChunkServer(newId = 'serverFile123456789abc') {
             requests.push({url, params, form, headers: options.headers});
             chunks[index] = Buffer.from(await form.get('file').arrayBuffer());
             const isLast = index === Number(params.get('n')) - 1;
-            return new Response(JSON.stringify(isLast ? {status: 'ok', newId} : {status: 'ok'}), {
+            return new Response(JSON.stringify(isLast ? {status: 'ok', newId: newId ?? form.get('id')} : {status: 'ok'}), {
                 status: 200,
                 headers: {'Content-Type': 'application/json'},
             });
@@ -84,7 +84,7 @@ test('run send prefers stdin over env and prints the created link', async () => 
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'abc123456789abcdefghij',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -94,7 +94,6 @@ test('run send prefers stdin over env and prints the created link', async () => 
     assert.equal(stderr.getOutput(), '');
     assert.equal(requestBody.duration, 86400);
     assert.match(stdout.getOutput(), /^https:\/\/1time\.example\/v\/#/);
-    assert.match(stdout.getOutput(), /abc123/);
 });
 
 test('run send warns when the secret is passed as a positional argv argument', async () => {
@@ -106,11 +105,11 @@ test('run send warns when the secret is passed as a positional argv argument', a
         stdout: stdout.stream,
         stderr: stderr.stream,
         env: {},
-        fetchImpl: async () => ({
+        fetchImpl: async (_url, options) => ({
             ok: true,
             json: async () => ({
                 status: 'ok',
-                newId: 'abc123456789abcdefghij',
+                newId: JSON.parse(options.body).id,
             }),
         }),
     });
@@ -136,7 +135,7 @@ test('run send accepts compact --expires-in day and hour units', async () => {
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'abc123456789abcdefghij',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -164,7 +163,7 @@ test('run send accepts --expires-in equals form', async () => {
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'abc123456789abcdefghij',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -214,7 +213,7 @@ test('run send accepts --expires-in at the maximum boundary', async () => {
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'abc123456789abcdefghij',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -374,7 +373,7 @@ test('run send sends the default view count', async () => {
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'abc123456789abcdefghij',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -400,7 +399,7 @@ test('run send accepts --views', async () => {
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'abc123456789abcdefghij',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -479,7 +478,7 @@ test('every api request carries the src=cli marker and the 1time-cli User-Agent'
             storedPayload = JSON.parse(options.body);
             return {
                 ok: true,
-                json: async () => ({status: 'ok', newId: 'serverId123456789abcde'}),
+                json: async () => ({status: 'ok', newId: JSON.parse(options.body).id}),
             };
         },
     });
@@ -610,6 +609,53 @@ test('run reports unparsable arguments for every command instead of throwing', a
     }
 });
 
+test('createSecretLink makes a 24-character short link and sends the derived id with v 4', async () => {
+    let body;
+    const link = await createSecretLink({
+        secret: 'short secret',
+        fetchImpl: async (_url, options) => {
+            body = JSON.parse(options.body);
+            return {ok: true, json: async () => ({status: 'ok', newId: body.id})};
+        },
+    });
+
+    const token = link.split('#')[1];
+    assert.match(link, /^https:\/\/1time\.io\/v\/#[A-Za-z0-9_-]{24}$/);
+    assert.equal(body.v, 4);
+    assert.equal(body.id.length, 24);
+    assert.equal(JSON.stringify(body).includes(token.slice(0, 22)), false);
+});
+
+test('createSecretLink posts once and fails on 503 retry, a bare 503, exists or a wrong id', async () => {
+    const attempts = async (response) => {
+        let calls = 0;
+        const error = await createSecretLink({
+            secret: 'x',
+            fetchImpl: async () => {
+                calls++;
+                return response();
+            },
+        }).catch((failure) => failure);
+        return {calls, message: error.message};
+    };
+
+    const endless = await attempts(() => new Response(JSON.stringify({status: 'retry'}), {status: 503}));
+    assert.deepEqual(endless, {calls: 1, message: 'Request failed with status 503'});
+    assert.deepEqual(await attempts(() => new Response('', {status: 503})), {calls: 1, message: 'Request failed with status 503'});
+    assert.deepEqual(await attempts(() => new Response(JSON.stringify({status: 'exists'}), {status: 200})), {calls: 1, message: 'Could not create the link. Try again.'});
+    assert.deepEqual(
+        await attempts(() => new Response(JSON.stringify({status: 'ok', newId: 'x'.repeat(24)}), {status: 200})),
+        {calls: 1, message: 'Failed to create secret link'},
+    );
+});
+
+test('createSecretLink reports a wrong clock and a server that does not know short links', async () => {
+    const answer = (body) => createSecretLink({secret: 'x', fetchImpl: async () => new Response(JSON.stringify(body), {status: 200})}).catch((error) => error.message);
+
+    assert.match(await answer({status: 'clock', newId: '0'}), /device clock seems off/);
+    assert.match(await answer({status: 'error', newId: '0'}), /too large, or the server, if self-hosted, does not support short links yet/);
+});
+
 test('run read reports the remaining views on stderr', async () => {
     let storedPayload = null;
     const createdLink = await createSecretLink({
@@ -621,7 +667,7 @@ test('run read reports the remaining views on stderr', async () => {
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'serverId123456789abcde',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -662,7 +708,7 @@ test('createSecretLink and revealSecret round-trip through the API protocol', as
                 ok: true,
                 json: async () => ({
                     status: 'ok',
-                    newId: 'serverId123456789abcde',
+                    newId: JSON.parse(options.body).id,
                 }),
             };
         },
@@ -672,7 +718,7 @@ test('createSecretLink and revealSecret round-trip through the API protocol', as
         link: createdLink,
         fetchImpl: async (_url, options) => {
             const requestBody = JSON.parse(options.body);
-            assert.equal(requestBody.id, 'serverId123456789abcde');
+            assert.equal(requestBody.id, storedPayload.id);
             assert.equal(sha256Hex(requestBody.hashedKey), storedPayload.readTokenHash);
 
             return {
@@ -774,7 +820,7 @@ test('run send-file uploads a file and prints the created file link', async () =
 
     const stdout = createWritableCapture();
     const stderr = createWritableCapture();
-    const server = createChunkServer('file123456789abcdefghi');
+    const server = createChunkServer();
 
     const exitCode = await run(['send-file', '--host', '1time.example', sourcePath], {
         stdin: createStdin('', true),
@@ -791,12 +837,12 @@ test('run send-file uploads a file and prints the created file link', async () =
     assert.match(params.get('u'), /^[A-Za-z0-9_-]{22}$/);
     assert.equal(params.get('i'), '0');
     assert.equal(params.get('n'), '1');
-    assert.equal(form.get('v'), '3');
+    assert.equal(form.get('v'), '4');
+    assert.equal(form.get('id').length, 24);
     assert.equal(form.get('duration'), '86400');
     assert.match(form.get('readTokenHash'), /^[0-9a-f]{64}$/);
     assert.ok(form.get('file') instanceof Blob);
-    assert.match(stdout.getOutput(), /^https:\/\/1time\.example\/f\/#/);
-    assert.match(stdout.getOutput(), /file123/);
+    assert.match(stdout.getOutput(), /^https:\/\/1time\.example\/f\/#[A-Za-z0-9_-]{24}\n$/);
 });
 
 test('run send-file accepts --expires-in', async () => {
@@ -806,7 +852,7 @@ test('run send-file accepts --expires-in', async () => {
 
     const stdout = createWritableCapture();
     const stderr = createWritableCapture();
-    const server = createChunkServer('file123456789abcdefghi');
+    const server = createChunkServer();
 
     const exitCode = await run(['send-file', '--expires-in', '23h', sourcePath], {
         stdin: createStdin('', true),
@@ -829,7 +875,7 @@ test('run send-file accepts --views and omits the field for single downloads', a
 
     const stdout = createWritableCapture();
     const stderr = createWritableCapture();
-    const server = createChunkServer('file123456789abcdefghi');
+    const server = createChunkServer();
 
     const io = {
         stdin: createStdin('', true),
@@ -945,7 +991,7 @@ test('run read-file downloads the decrypted file into the current directory', as
         cwd: outputDir,
         fetchImpl: async (_url, options) => {
             const requestBody = JSON.parse(options.body);
-            assert.equal(requestBody.id, 'serverFile123456789abc');
+            assert.equal(requestBody.id, server.requests[0].form.get('id'));
             assert.equal(sha256Hex(requestBody.hashedKey), storedReadTokenHash);
 
             return new Response(server.encryptedBytes(), {
@@ -1017,7 +1063,7 @@ test('read-file picks a unique filename when the decrypted name already exists',
         cwd: outputDir,
         fetchImpl: async (_url, options) => {
             const requestBody = JSON.parse(options.body);
-            assert.equal(requestBody.id, 'serverFile123456789abc');
+            assert.equal(requestBody.id, server.requests[0].form.get('id'));
             assert.equal(sha256Hex(requestBody.hashedKey), storedReadTokenHash);
 
             return new Response(server.encryptedBytes(), {
@@ -1085,6 +1131,15 @@ test('send-file splits a large file into fixed-size chunks and read-file reassem
 
     assert.deepEqual(server.requests.map(({params}) => [params.get('i'), params.get('n')]), [['0', '3'], ['1', '3'], ['2', '3']]);
     assert.equal(new Set(server.requests.map(({params}) => params.get('u'))).size, 1);
+    const token = sendStdout.getOutput().trim().split('#')[1];
+    for (const {url, form} of server.requests) {
+        assert.equal(url.includes(token.slice(0, 22)), false);
+        for (const value of form.values()) {
+            assert.equal(typeof value === 'string' && value.includes(token.slice(0, 22)), false);
+        }
+    }
+    assert.equal(new Set(server.requests.map(({form}) => form.get('id'))).size, 1);
+    assert.deepEqual(server.requests.map(({form}) => form.get('v')), ['4', '4', '4']);
     const sizes = await Promise.all(server.requests.map(({form}) => form.get('file').size));
     assert.deepEqual(sizes.slice(0, 2), [chunkBytes, chunkBytes]);
     const encrypted = server.encryptedBytes();
@@ -1129,7 +1184,7 @@ test('send-file resends only the chunk whose request failed', async () => {
 
     assert.equal(exitCode, 0);
     assert.deepEqual(sent, ['0', '1', '1', '1']);
-    assert.match(stdout.getOutput(), /serverFile123456789abc/);
+    assert.match(stdout.getOutput(), /\/f\/#[A-Za-z0-9_-]{24}\n$/);
 });
 
 test('send-file gives up on a chunk the server rejects', async () => {
@@ -1147,47 +1202,66 @@ test('send-file gives up on a chunk the server rejects', async () => {
         retryDelaysMs: [0, 0, 0],
         fetchImpl: async () => {
             calls++;
+            return new Response(JSON.stringify({status: 'error'}), {status: 413});
+        },
+    });
+
+    assert.equal(exitCode, 1);
+    assert.equal(calls, 1);
+    assert.match(stderr.getOutput(), /status 413/);
+});
+
+test('send-file tells the user to update a server that refuses short links, without retrying', async () => {
+    const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
+    const sourcePath = join(sourceDir, 'large.bin');
+    await writeFile(sourcePath, randomBytes(chunkBytes + 500));
+
+    let calls = 0;
+    const stderr = createWritableCapture();
+    const exitCode = await run(['send-file', sourcePath], {
+        stdin: createStdin('', true),
+        stdout: createWritableCapture().stream,
+        stderr: stderr.stream,
+        env: {},
+        retryDelaysMs: [0, 0],
+        fetchImpl: async () => {
+            calls++;
             return new Response(JSON.stringify({status: 'error'}), {status: 400});
         },
     });
 
     assert.equal(exitCode, 1);
     assert.equal(calls, 1);
-    assert.match(stderr.getOutput(), /status 400/);
+    assert.match(stderr.getOutput(), /too large, or the server, if self-hosted, does not support short links yet/);
 });
 
-test('send-file falls back to one request when the server predates chunked uploads', async () => {
+test('send-file reports a wrong clock, a taken id and a different final id without re-uploading', async () => {
     const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
-    const outputDir = await mkdtemp(join(tmpdir(), '1time-cli-output-'));
-    const sourcePath = join(sourceDir, 'large.bin');
-    const content = randomBytes(chunkBytes + 500);
-    await writeFile(sourcePath, content);
+    const sourcePath = join(sourceDir, 'small.txt');
+    await writeFile(sourcePath, 'answers');
 
-    // An old server ignores u/i/n and stores every request as a whole file.
-    const stored = new Map();
-    const requests = [];
-    const oldServer = async (url, options) => {
-        const id = `oldServerFile${String(stored.size).padStart(9, '0')}`;
-        requests.push(new URL(url).searchParams);
-        stored.set(id, new Uint8Array(await options.body.get('file').arrayBuffer()));
-        return new Response(JSON.stringify({status: 'ok', newId: id}), {status: 200, headers: {'Content-Type': 'application/json'}});
-    };
-
-    const sendStdout = createWritableCapture();
-    const io = {stdin: createStdin('', true), stderr: createWritableCapture().stream, env: {}, cwd: outputDir};
-    assert.equal(await run(['send-file', sourcePath], {...io, stdout: sendStdout.stream, fetchImpl: oldServer}), 0);
-
-    assert.deepEqual(requests.map((params) => params.get('i')), ['0', null]);
-    const link = sendStdout.getOutput().trim();
-    assert.match(link, /oldServerFile000000001$/);
-
-    const readStdout = createWritableCapture();
-    assert.equal(await run(['read-file', link], {
-        ...io,
-        stdout: readStdout.stream,
-        fetchImpl: async () => new Response(stored.get('oldServerFile000000001'), {status: 200, headers: {'Content-Type': 'application/octet-stream'}}),
-    }), 0);
-    assert.deepEqual(await readFile(readStdout.getOutput().trim()), content);
+    for (const [body, message] of [
+        [{status: 'clock'}, /device clock seems off/],
+        [{status: 'exists'}, /Could not create the link/],
+        [{status: 'ok', newId: 'x'.repeat(24)}, /Failed to create file link/],
+    ]) {
+        let calls = 0;
+        const stderr = createWritableCapture();
+        const exitCode = await run(['send-file', sourcePath], {
+            stdin: createStdin('', true),
+            stdout: createWritableCapture().stream,
+            stderr: stderr.stream,
+            env: {},
+            retryDelaysMs: [0, 0],
+            fetchImpl: async () => {
+                calls++;
+                return new Response(JSON.stringify(body), {status: 200});
+            },
+        });
+        assert.equal(exitCode, 1, JSON.stringify(body));
+        assert.equal(calls, 1, JSON.stringify(body));
+        assert.match(stderr.getOutput(), message);
+    }
 });
 
 test('send-file retries a chunk on 429 or a Cloudflare 52x and fails once every attempt is used', async () => {
@@ -1252,8 +1326,110 @@ test('send-file fails on an error body or a finished upload without an id', asyn
         });
         assert.equal(exitCode, 1, JSON.stringify(body));
         assert.equal(calls, 1, JSON.stringify(body));
-        assert.match(stderr.getOutput(), /Failed to create file link/);
+        assert.match(stderr.getOutput(), body.status === 'error' ? /does not support short links yet/ : /Failed to create file link/);
     }
+});
+
+test('send-file repeats a chunk that gets 503 retry at completion', async () => {
+    const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
+    const sourcePath = join(sourceDir, 'large.bin');
+    await writeFile(sourcePath, randomBytes(chunkBytes + 10));
+
+    const server = createChunkServer();
+    let refused = 0;
+    const exitCode = await run(['send-file', sourcePath], {
+        stdin: createStdin('', true),
+        stdout: createWritableCapture().stream,
+        stderr: createWritableCapture().stream,
+        env: {},
+        retryDelaysMs: [0, 0],
+        fetchImpl: async (url, options) => {
+            if (new URL(url).searchParams.get('i') === '1' && refused++ === 0) {
+                return new Response(JSON.stringify({status: 'retry'}), {status: 503});
+            }
+            return server.fetchImpl(url, options);
+        },
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(refused, 2);
+});
+
+test('send-file blames the server only for a 400 on the first chunk', async () => {
+    const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
+    const sourcePath = join(sourceDir, 'large.bin');
+    await writeFile(sourcePath, randomBytes(chunkBytes + 10));
+
+    const server = createChunkServer();
+    const stderr = createWritableCapture();
+    const exitCode = await run(['send-file', sourcePath], {
+        stdin: createStdin('', true),
+        stdout: createWritableCapture().stream,
+        stderr: stderr.stream,
+        env: {},
+        retryDelaysMs: [0, 0],
+        fetchImpl: async (url, options) => {
+            if (new URL(url).searchParams.get('i') === '1') {
+                return new Response(JSON.stringify({status: 'error'}), {status: 400});
+            }
+            return server.fetchImpl(url, options);
+        },
+    });
+
+    assert.equal(exitCode, 1);
+    assert.match(stderr.getOutput(), /status 400/);
+    assert.doesNotMatch(stderr.getOutput(), /short links/);
+});
+
+test('revealSecret still reads a legacy 42-character link', async () => {
+    const randomKey = getRandomString(20);
+    const id = getRandomString(22);
+    const sealed = await encryptSecretMessage('legacy secret', randomKey);
+    let sentHashedKey;
+
+    const {secret} = await revealSecret({
+        link: `https://1time.io/v/#${randomKey}${id}`,
+        fetchImpl: async (_url, options) => {
+            const body = JSON.parse(options.body);
+            assert.equal(body.id, id);
+            sentHashedKey = body.hashedKey;
+            return {ok: true, json: async () => ({status: 'ok', cryptedMessage: sealed.encryptedMessage})};
+        },
+    });
+
+    assert.equal(secret, 'legacy secret');
+    assert.equal(sha256Hex(sentHashedKey), sealed.readTokenHash);
+});
+
+test('read-file still reads a legacy 42-character file link with a passphrase', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), '1time-cli-output-'));
+    const randomKey = getRandomString(20);
+    const id = getRandomString(22);
+    const content = Buffer.from('legacy file body');
+    const meta = Buffer.from(JSON.stringify({name: 'legacy.txt', type: 'text/plain', size: content.length}));
+    const packed = Buffer.concat([Buffer.alloc(4), meta, content]);
+    packed.writeUInt32BE(meta.length, 0);
+    const sealed = await encryptSecretBytes(new Uint8Array(packed), `pw${randomKey}`);
+    let sentHashedKey;
+
+    const stdout = createWritableCapture();
+    const exitCode = await run(['read-file', '--passphrase', 'pw', `https://1time.io/f/#${randomKey}${id}`], {
+        stdin: createStdin('', true),
+        stdout: stdout.stream,
+        stderr: createWritableCapture().stream,
+        env: {},
+        cwd: outputDir,
+        fetchImpl: async (_url, options) => {
+            const body = JSON.parse(options.body);
+            assert.equal(body.id, id);
+            sentHashedKey = body.hashedKey;
+            return new Response(sealed.encryptedBytes, {status: 200, headers: {'Content-Type': 'application/octet-stream'}});
+        },
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(sha256Hex(sentHashedKey), sealed.readTokenHash);
+    assert.deepEqual(await readFile(stdout.getOutput().trim()), content);
 });
 
 const requestHost = '1time.example';
@@ -1966,7 +2142,7 @@ test('a large secret reaches a slow reader on a pipe in full', async () => {
         secret,
         fetchImpl: async (_url, options) => {
             secretMessage = JSON.parse(options.body).secretMessage;
-            return {ok: true, json: async () => ({status: 'ok', newId: 'abcdefghijklmnopqrstuv'})};
+            return {ok: true, json: async () => ({status: 'ok', newId: JSON.parse(options.body).id})};
         },
     });
     const httpServer = createServer((req, res) => {

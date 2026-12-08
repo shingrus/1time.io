@@ -1,6 +1,6 @@
 # Short link format (spec)
 
-Status: steps 1 (read everywhere) and 2 (the website creates new links) implemented on `research/post-quantum`; step 3 not started.
+Status: steps 1 (read everywhere), 2 (the website creates new links) and the first part of step 3 (the CLI, with the MCP server, and the Chrome extension create new links) are implemented; the Zapier app and the published docs are not.
 
 ## Goal
 
@@ -70,7 +70,7 @@ For a save that carries `id`, the server:
 4. Answers `ok` with `newId` equal to the id.
 
 When another request holds the claim at the same moment, the server answers
-`503 {"status":"retry"}` and the client repeats the request.
+`503 {"status":"retry"}`. Clients do not repeat a text save on it: they fail and the user tries again (the website's and the CLI's chunk uploads retry 5xx as before).
 
 Chunked uploads: `exists` and `clock` are HTTP 200 without `newId`. The clock is
 checked when the upload starts and again at completion, because the record's
@@ -82,12 +82,13 @@ removal can still get one `500`.
 `secretSeen:<id>` lives for `duration + 3 days`. It is never deleted on read,
 burn or expiry of the secret.
 
-On `exists` the client makes a fresh key and retries. A sender whose first
-response was lost gets `exists` for its own save and must retry with a fresh token. On `clock` it tells the
+On `exists` the website, the CLI and the extension do not retry on their own: they
+show "Try again", and the next attempt makes a fresh token. A sender whose first
+response was lost gets `exists` for its own save. On `clock` it tells the
 user to check the device clock, as the request page does.
 
 A save without `id` takes the old path with a server-generated 22-character id.
-That path stays for old CLIs, the Zapier app, the extension and clients built
+That path stays for old CLIs and extensions, the Zapier app and clients built
 from the public spec.
 
 `/api/get`, `/api/getFile`, `/api/secretStatus` and `/api/burn` accept 24-character
@@ -157,7 +158,7 @@ AES-256-GCM, but the strength is that of the key in the link.
    derived from the token, so `show-link-ready.ts` derives it for short links). The log analysis and the Sheets export must
    learn the new answer sizes (31-byte `exists`, 50-byte `ok` with a 24-character
    id).
-3. **After that:** CLI, extension and Zapier create new links. `agent-spec.md`,
+3. **After that:** CLI (with the MCP server) and the Chrome extension create new links, with no fallback to old links: a server that refuses `id` with `v: 4` (an old self-hosted one answers `{"status":"error","newId":"0"}`) makes them fail with "The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet." (a current server gives the same `error` answer for oversized input). Then the Zapier app does. Request links stay at 120 bits. `agent-spec.md`,
    `llms.txt`, `/developers`, AGENTS.md and the HKDF and quantum blog posts
    describe the new format and carry the corrected strength claims.
 
