@@ -52,9 +52,9 @@ const coreRoutes: RouteEntry[] = [
 const blogRoutes: RouteEntry[] = [
     {path: '/blog/', priority: 0.7, changefreq: 'daily', lastmod: '2026-10-24'},
     {path: '/blog/firefox-send-alternative/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-10-14'},
-    {path: '/blog/quantum-safe-password-sharing/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-04-01'},
+    {path: '/blog/quantum-safe-password-sharing/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-12-08'},
     {path: '/blog/share-secrets-from-terminal/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-03-22'},
-    {path: '/blog/hkdf-key-derivation-explained/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-05-23'},
+    {path: '/blog/hkdf-key-derivation-explained/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-12-08'},
     {path: '/blog/password-for-crypto-wallet/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-03-21'},
     {path: '/blog/bitwarden-send-alternative/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-10-14'},
     {path: '/blog/database-password-security/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-03-21'},

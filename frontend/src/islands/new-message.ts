@@ -5,7 +5,7 @@ const extNews = document.querySelector<HTMLElement>('[data-ext-news]');
 const ua = navigator.userAgent;
 if (extNews && /Chrome\//.test(ua) && !/Android|Mobi|iPhone|iPad|iPod|OPR|YaBrowser|SamsungBrowser/i.test(ua)) {
     extNews.hidden = false;
-    document.querySelector<HTMLElement>('[data-request-news]')!.hidden = true;
+    document.querySelector<HTMLElement>('[data-news]')!.hidden = true;
     extNews.querySelector('a')!.addEventListener('click', () => {
         fetch('/pv?e=ext-news', {keepalive: true, credentials: 'omit'}).catch(() => {});
     });
