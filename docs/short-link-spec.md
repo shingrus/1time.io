@@ -1,6 +1,6 @@
 # Short link format (spec)
 
-Status: step 1 (read everywhere) implemented on `research/post-quantum`; steps 2 and 3 not started.
+Status: steps 1 (read everywhere) and 2 (the website creates new links) implemented on `research/post-quantum`; step 3 not started.
 
 ## Goal
 
@@ -153,8 +153,8 @@ AES-256-GCM, but the strength is that of the key in the link.
 1. **Read everywhere.** Server accepts `id` saves. Web pages and CLI read both
    formats. The extension and Zapier app only create links and have no read path,
    so nothing changes there until step 3. Every sender still creates old links.
-2. **Two weeks later:** the website creates new links. `show-link-ready.ts` must
-   derive the id for short links. The log analysis and the Sheets export must
+2. **Two weeks later:** the website creates new links (text and files; the id is
+   derived from the token, so `show-link-ready.ts` derives it for short links). The log analysis and the Sheets export must
    learn the new answer sizes (31-byte `exists`, 50-byte `ok` with a 24-character
    id).
 3. **After that:** CLI, extension and Zapier create new links. `agent-spec.md`,

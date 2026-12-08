@@ -1,4 +1,4 @@
-import {createSecretLink} from '../lib/util.js';
+import {loadSecretLinkCreator} from '../lib/util.js';
 import {showLinkReady} from './show-link-ready.js';
 
 const extNews = document.querySelector<HTMLElement>('[data-ext-news]');
@@ -82,6 +82,7 @@ if (form) {
         const durationSeconds = Number(durationSelect.value);
         const selectedViews = Number(viewsSelect.value);
         try {
+            const {createSecretLink} = await loadSecretLinkCreator();
             const {link} = await createSecretLink(textarea.value, {
                 secretKey: keyInput.value,
                 durationSeconds,
@@ -96,8 +97,10 @@ if (form) {
                 }, {uses: selectedViews, durationLabel: durationSelect.selectedOptions[0].text});
                 return;
             }
-        } catch {
-            setError(form.dataset.error ?? 'Could not create the link. Please try again.');
+        } catch (error) {
+            setError((error as {saveStatus?: string}).saveStatus === 'clock'
+                ? form.dataset.clockError ?? 'Your device clock seems off. Fix it and try again.'
+                : form.dataset.error ?? 'Could not create the link. Please try again.');
         }
         updateSubmitState(false);
     });

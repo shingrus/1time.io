@@ -2,7 +2,8 @@
  * Chunked upload of encrypted files for 1time.io
  */
 
-import {Constants, getRandomString} from './util';
+import {getRandomString, shortSaveSchemeVersion} from './protocol.mjs';
+import {Constants} from './util';
 
 // Must equal fileChunkBytes in backend/handlers.go.
 const CHUNK_BYTES = 4 * 1024 * 1024;
@@ -25,10 +26,11 @@ function attemptChunk(url, formData, onProgress) {
             }
         }, 5000);
 
-        const fail = (message, status) => {
+        const fail = (message, status, saveStatus) => {
             clearInterval(stallTimer);
             const err = new Error(message);
             err.status = status;        // undefined for network/stall → retryable
+            err.saveStatus = saveStatus;
             err.retryable = status === undefined || isRetryableStatus(status);
             reject(err);
         };
@@ -65,7 +67,7 @@ function attemptChunk(url, formData, onProgress) {
             }
             // Passing xhr.status (200) keeps an application error out of the retry set.
             if (data.status !== 'ok') {
-                fail(`Server reported save failure (${data.status || 'no status'})`, xhr.status);
+                fail(`Server reported save failure (${data.status || 'no status'})`, xhr.status, data.status);
                 return;
             }
             onProgress(1);
@@ -94,23 +96,24 @@ async function sendChunkWithRetries(url, formData, onProgress) {
 
 /**
  * Upload encrypted file bytes in CHUNK_BYTES slices, with transparent retries
- * of a failed slice. Only the last slice's response carries newId; the link
- * cannot exist before every slice is stored. Returns { status, newId }.
+ * of a failed slice. Only the last slice's response carries newId, which must
+ * equal the client-derived id. Returns { status, newId }.
  *
  * One Blob per slice: a whole-file Blob is a second full copy.
  *
- * Takes readTokenHash (SHA-256 of the read token) and burnTokenHash, never the tokens themselves.
+ * Takes the link-derived id, readTokenHash (SHA-256 of the read token) and burnTokenHash, never the tokens themselves.
  */
-export async function saveFile(encryptedBytes, readTokenHash, burnTokenHash, durationSeconds, views, onProgress) {
+export async function saveFile(encryptedBytes, id, readTokenHash, burnTokenHash, durationSeconds, views, onProgress) {
     const totalBytes = encryptedBytes.byteLength;
     const chunkCount = Math.max(1, Math.ceil(totalBytes / CHUNK_BYTES));
     const uploadId = getRandomString(Constants.storageIdLen);
     const report = typeof onProgress === 'function' ? onProgress : () => {};
     const buildForm = (bytes) => {
         const formData = new FormData();
+        formData.append('id', id);
         formData.append('readTokenHash', readTokenHash);
         formData.append('burnTokenHash', burnTokenHash);
-        formData.append('v', String(Constants.saveSchemeVersion));
+        formData.append('v', String(shortSaveSchemeVersion));
         formData.append('duration', String(durationSeconds));
         if (views !== 1) {
             formData.append('views', String(views));
@@ -136,8 +139,8 @@ export async function saveFile(encryptedBytes, readTokenHash, burnTokenHash, dur
         }
     }
 
-    if (!data?.newId) {
-        throw new Error('Server finished the upload without a file id');
+    if (data?.newId !== id) {
+        throw new Error('Server finished the upload with a different file id');
     }
     return data;
 }

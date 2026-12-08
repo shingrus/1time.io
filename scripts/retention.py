@@ -37,7 +37,8 @@ from urllib.parse import parse_qs, urlsplit
 # ---------- Config ----------
 DEFAULT_GLOB = "/var/log/nginx/1time.access.log*"
 SAVE_PATHS = ("/api/saveSecret", "/api/saveFile")
-CHUNKED_SAVE_DONE_BODY_SIZE = "48"
+SAVE_FAILURE_BODY_SIZES = {"30", "31"}
+CHUNKED_SAVE_DONE_BODY_SIZES = {"48", "50"}  # 22-char id, 24-char short-link id
 READ_PATHS = ("/api/get",)  # /api/get and /api/getFile both start with this
 LOOKBACK_DAYS = 30
 RETENTION_OFFSETS = (0, 1, 3, 7, 14, 30)
@@ -72,12 +73,10 @@ def user_id(ip: str, ua: str) -> str:
 
 
 def counts_as_save(path: str, body_size: str, finished_uploads: set[str]) -> bool:
-    if not path.startswith("/api/saveFile"):
-        return True
     upload = parse_qs(urlsplit(path).query).get("u", [""])[0]
-    if not upload:
-        return True
-    if body_size != CHUNKED_SAVE_DONE_BODY_SIZE or upload in finished_uploads:
+    if not (path.startswith("/api/saveFile") and upload):
+        return body_size not in SAVE_FAILURE_BODY_SIZES
+    if body_size not in CHUNKED_SAVE_DONE_BODY_SIZES or upload in finished_uploads:
         return False
     finished_uploads.add(upload)
     return True

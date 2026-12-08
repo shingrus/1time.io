@@ -137,6 +137,20 @@ class ChunkedUploadCountingTest(unittest.TestCase):
         self.assertEqual(bucket["cli_saves"], 1)
         self.assertEqual(bucket["hours"][10]["file_saves"], 1)
 
+    def test_short_link_answers(self):
+        chunk = "/api/saveFile?u=CCCCCCCCCCCCCCCCCCCCCC&n=2&i="
+        bucket = self.bucket_for([
+            self.line(chunk + "0", 200, 31),
+            self.line(chunk + "1", 200, 50),
+            self.line("/api/saveFile", 200, 31, hour="11"),
+            self.line("/api/saveFile", 200, 30, hour="12"),
+        ])
+        self.assertEqual(len(bucket["file_senders"]), 1)
+        self.assertEqual(list(bucket["hours"]), [10])
+        for size, metric in ((50, "text_senders"), (31, None), (30, None)):
+            entry = exporter.parse_nginx_access_line(self.line("/api/saveSecret", 200, size))
+            self.assertEqual(exporter.successful_nginx_metric(entry), metric)
+
     def test_an_unfinished_chunked_upload_is_not_a_send(self):
         bucket = self.bucket_for([
             self.line("/api/saveFile?u=BBBBBBBBBBBBBBBBBBBBBB&i=0&n=3", 200, 15),

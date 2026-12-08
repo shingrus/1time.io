@@ -1,4 +1,4 @@
-import {copyTextToClipboard, createSecretLink} from '../lib/util.js';
+import {copyTextToClipboard, loadSecretLinkCreator} from '../lib/util.js';
 import {CHARSETS, type CharsetKey, type CharsetOptions} from '../lib/generator-presets';
 import {showLinkReady} from './show-link-ready.js';
 
@@ -330,6 +330,7 @@ if (root) {
         shareLabel.textContent = 'Creating...';
         shareBtn.disabled = true;
         try {
+            const {createSecretLink} = await loadSecretLinkCreator();
             const {link} = await createSecretLink(generated);
             if (link) {
                 await showLinkReady(root, link, () => {
