@@ -11,10 +11,11 @@ function ConvertFrom-OneTimeBase64Url([string]$Text) {
     [Convert]::FromBase64String($standard.PadRight($standard.Length + (4 - $standard.Length % 4) % 4, '='))
 }
 
-function New-OneTimeRandomKey {
+function New-OneTimeToken([int]$ExpiresInSeconds) {
     $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
     $random = [Security.Cryptography.RandomNumberGenerator]
-    -join (1..20 | ForEach-Object { $alphabet[$random::GetInt32($alphabet.Length)] })
+    $day = [long][Math]::Ceiling(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + $ExpiresInSeconds * 1000) / 86400000) % 3968
+    (-join (1..22 | ForEach-Object { $alphabet[$random::GetInt32($alphabet.Length)] })) + $alphabet[[Math]::Floor($day / 62)] + $alphabet[$day % 62]
 }
 
 function Get-OneTimeKeys([string]$Passphrase, [string]$RandomKey, [string]$Salt = 'onetimelink:v2') {
@@ -96,7 +97,7 @@ function ConvertFrom-OneTimeLink([string]$Link) {
     [pscustomobject]@{ Origin = $origin; RandomKey = $fragment.Substring(0, 20); Id = $fragment.Substring(20) }
 }
 
-function Invoke-OneTimeApi([string]$Origin, [string]$Endpoint, [hashtable]$Body) {
+function Invoke-OneTimeApi([string]$Origin, [string]$Endpoint, [hashtable]$Body, [int]$Retries = 3) {
     $userAgent = if ($OneTimeContactUrl) { "1time-pwsh/1.0 (+$OneTimeContactUrl)" } else { '1time-pwsh/1.0' }
     $request = @{
         Method             = 'Post'
@@ -110,7 +111,7 @@ function Invoke-OneTimeApi([string]$Origin, [string]$Endpoint, [hashtable]$Body)
     }
     for ($attempt = 1; ; $attempt++) {
         $response = Invoke-RestMethod @request
-        if ($statusCode -eq 503 -and $response.status -eq 'retry' -and $attempt -lt 4) {
+        if ($statusCode -eq 503 -and $response.status -eq 'retry' -and $attempt -le $Retries) {
             Start-Sleep -Milliseconds (250 * $attempt)
             continue
         }
@@ -129,19 +130,24 @@ function New-OneTimeLink {
     )
     process {
         $origin = Get-OneTimeOrigin $HostUrl
-        $randomKey = New-OneTimeRandomKey
-        $keys = Get-OneTimeKeys $Passphrase $randomKey
+        $token = New-OneTimeToken $ExpiresInSeconds
+        $keys = Get-OneTimeKeys '' ($token + $Passphrase) 'onetimelink:v4'
+        $id = Get-OneTimeShortId $token
         $response = Invoke-OneTimeApi $origin 'saveSecret' @{
             secretMessage = ConvertTo-OneTimeCiphertext $Secret $keys.AesKey
             readTokenHash = $keys.ReadTokenHash
-            v             = 3
+            id            = $id
+            v             = 4
             duration      = $ExpiresInSeconds
             views         = $Views
+        } 0
+        switch ($response.status) {
+            'clock' { throw 'Your device clock seems off. Fix it and try again.' }
+            'exists' { throw 'Could not create the link. Try again.' }
+            'error' { throw 'The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.' }
         }
-        if ($response.status -ne 'ok' -or $response.newId -cnotmatch '^[A-Za-z0-9_-]{22}\z') {
-            throw 'The server did not accept the secret.'
-        }
-        "$origin/v/#$randomKey$($response.newId)"
+        if ($response.status -ne 'ok' -or $response.newId -cne $id) { throw 'The server did not accept the secret.' }
+        "$origin/v/#$token"
     }
 }
 

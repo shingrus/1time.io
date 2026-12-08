@@ -35,3 +35,7 @@ zapier-platform scaffold create contact
 ``` 
 
 Find out more on the latest docs: https://docs.zapier.com/platform
+
+## Links created
+
+The **Create One-Time Link** action creates a 24-character short link (`/v/#<token>`, 132-bit key). The `link` and `id` outputs keep their names; `id` is now the 24-character short id instead of the server-issued 22-character one. The save is not repeated: if the server answers `clock`, `exists` or `error`, or an id that does not match, the Zap step fails. A self-hosted server that predates short links fails with "The server refused the save...".

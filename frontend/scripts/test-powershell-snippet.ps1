@@ -1,14 +1,15 @@
 param(
     [string]$ApiOrigin,
     [string]$CreateOnly,
-    [string]$ReadLink
+    [string]$ReadLink,
+    [string]$Passphrase = ''
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../src/lib/1time.ps1"
 
-if ($CreateOnly) { New-OneTimeLink -Secret $CreateOnly -HostUrl $ApiOrigin; return }
-if ($ReadLink) { (Read-OneTimeLink $ReadLink).Text; return }
+if ($CreateOnly) { New-OneTimeLink -Secret $CreateOnly -Passphrase $Passphrase -HostUrl $ApiOrigin; return }
+if ($ReadLink) { (Read-OneTimeLink $ReadLink -Passphrase $Passphrase).Text; return }
 
 $failed = 0
 
@@ -71,6 +72,11 @@ Test-Check 'short vector: id and read token without and with a passphrase' {
     Assert-Equal (Get-OneTimeKeys '' ($shortToken + 'correct horse') 'onetimelink:v4').ReadToken 'd417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209'
 }
 
+Test-Check 'short vector: read token hash without and with a passphrase' {
+    Assert-Equal (Get-OneTimeKeys '' $shortToken 'onetimelink:v4').ReadTokenHash 'b8c478e99ddd29ced34cdc4f0d9fc22a570d7b7f175a0551dbbccb217e0fa514'
+    Assert-Equal (Get-OneTimeKeys '' ($shortToken + 'correct horse') 'onetimelink:v4').ReadTokenHash '4b7afc4fe8c3a13f8818291852b6a56598384e153afccd19154d037023006356'
+}
+
 Test-Check 'short link parsing' {
     $parts = ConvertFrom-OneTimeLink "https://1time.io/v/#$shortToken"
     Assert-Equal $parts.Token $shortToken
@@ -101,9 +107,16 @@ Test-Check 'two encryptions use different IVs' {
     if ($first -ceq $second) { throw 'IV repeated' }
 }
 
-Test-Check 'random key is 20 alphabet characters' {
-    $randomKey = New-OneTimeRandomKey
-    if ($randomKey -cnotmatch '^[A-Za-z0-9_-]{20}\z') { throw 'bad key shape' }
+Test-Check 'new token is 24 alphabet characters with the protocol marker and differs between draws' {
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    foreach ($seconds in 1, 3600, 86400, 2592000) {
+        $token = New-OneTimeToken $seconds
+        if ($token -cnotmatch '^[A-Za-z0-9_-]{23}[A-Za-z0-9]\z') { throw 'bad token shape' }
+        $day = [long][Math]::Ceiling(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + $seconds * 1000) / 86400000) % 3968
+        $marker = $alphabet[[Math]::Floor($day / 62)] + $alphabet[$day % 62]
+        if ($token.Substring(22) -cne $marker -and $token.Substring(22) -cne ($alphabet[[Math]::Floor(($day + 1) % 3968 / 62)] + $alphabet[($day + 1) % 62])) { throw "wrong marker for $seconds seconds" }
+        if ($token -ceq (New-OneTimeToken $seconds)) { throw 'token repeated' }
+    }
 }
 
 Test-Check 'link: wrong length rejected' {
@@ -134,6 +147,61 @@ Test-Check 'host: http on a non-loopback host rejected' {
     Assert-Throws { New-OneTimeLink -Secret 'x' -HostUrl 'http://example.com' } 'loopback'
 }
 
+function Invoke-RestMethod {
+    param($Method, $Uri, $Body, $ContentType, $UserAgent, $TimeoutSec, [switch]$SkipHttpErrorCheck, $StatusCodeVariable)
+    $script:calls.Add(@{ Uri = $Uri; Body = $Body })
+    $reply = & $script:replies.Dequeue() ($Body | ConvertFrom-Json)
+    Set-Variable -Name $StatusCodeVariable -Value $reply.Code -Scope 1
+    [pscustomobject]$reply.Body
+}
+
+function Set-Replies([scriptblock[]]$Replies) {
+    $script:calls = [Collections.Generic.List[object]]::new()
+    $script:replies = [Collections.Generic.Queue[scriptblock]]::new($Replies)
+}
+
+Test-Check 'save request shape: 24-character fragment, derived id, v 4, no retry' {
+    Set-Replies { param($body) @{ Code = 200; Body = @{ status = 'ok'; newId = $body.id } } }
+    $link = New-OneTimeLink -Secret 'hello' -ExpiresInSeconds 3600 -Views 2
+    $token = $link.Substring('https://1time.io/v/#'.Length)
+    if ($link -cnotmatch '^https://1time\.io/v/#[A-Za-z0-9_-]{23}[A-Za-z0-9]\z') { throw "bad link $link" }
+    Assert-Equal $script:calls.Count 1
+    Assert-Equal $script:calls[0].Uri 'https://1time.io/api/saveSecret?src=pwsh'
+    $body = $script:calls[0].Body | ConvertFrom-Json
+    Assert-Equal (($body.PSObject.Properties.Name | Sort-Object) -join ',') 'duration,id,readTokenHash,secretMessage,v,views'
+    Assert-Equal $body.v 4
+    Assert-Equal $body.duration 3600
+    Assert-Equal $body.views 2
+    Assert-Equal $body.id (Get-OneTimeShortId $token)
+    Assert-Equal $body.readTokenHash (Get-OneTimeKeys '' $token 'onetimelink:v4').ReadTokenHash
+    if ($script:calls[0].Body.Contains($token.Substring(0, 22))) { throw 'token left the client' }
+}
+
+Test-Check 'save answers: clock, exists, error, a wrong id and 503 retry fail after one request' {
+    $cases = @(
+        @{ Reply = @{ Code = 200; Body = @{ status = 'clock'; newId = '0' } }; Pattern = 'device clock seems off' },
+        @{ Reply = @{ Code = 200; Body = @{ status = 'exists'; newId = '0' } }; Pattern = 'Could not create the link' },
+        @{ Reply = @{ Code = 200; Body = @{ status = 'error'; newId = '0' } }; Pattern = 'too large, or the server, if self-hosted' },
+        @{ Reply = @{ Code = 200; Body = @{ status = 'ok'; newId = ('x' * 24) } }; Pattern = 'did not accept' },
+        @{ Reply = @{ Code = 503; Body = @{ status = 'retry'; newId = '0' } }; Pattern = 'HTTP 503' }
+    )
+    foreach ($case in $cases) {
+        $reply = $case.Reply
+        $scripted = { $reply }.GetNewClosure()
+        Set-Replies $scripted
+        Assert-Throws { New-OneTimeLink -Secret 'hello' } $case.Pattern
+        Assert-Equal $script:calls.Count 1
+    }
+}
+
+Test-Check 'read: 503 retry is repeated, then no message' {
+    Set-Replies { @{ Code = 503; Body = @{ status = 'retry' } } }, { @{ Code = 200; Body = @{ status = 'no message' } } }
+    Assert-Throws { Read-OneTimeLink "https://1time.io/v/#$goodFragment" } 'No message'
+    Assert-Equal $script:calls.Count 2
+}
+
+Remove-Item Function:Invoke-RestMethod
+
 if ($ApiOrigin) {
     Test-Check 'live: create then read, second read fails' {
         $text = 'secret ключ 🔐'
@@ -152,6 +220,14 @@ if ($ApiOrigin) {
         Assert-Throws { Read-OneTimeLink $link } 'wrong key'
         Assert-Throws { Read-OneTimeLink $link -Passphrase 'nope' } 'wrong key'
         Assert-Equal (Read-OneTimeLink $link -Passphrase 'correct horse').Text 'guarded'
+    }
+
+    Test-Check 'live: created link has a 24-character fragment and keeps the passphrase out of the id' {
+        $plain = New-OneTimeLink -Secret 'a' -HostUrl $ApiOrigin
+        $guarded = New-OneTimeLink -Secret 'b' -Passphrase 'correct horse' -HostUrl $ApiOrigin
+        foreach ($link in $plain, $guarded) { Assert-Equal ($link -split '#')[1].Length 24 }
+        Assert-Equal (Read-OneTimeLink $plain).Text 'a'
+        Assert-Equal (Read-OneTimeLink $guarded -Passphrase 'correct horse').Text 'b'
     }
 
     Test-Check 'live: invalid views rejected client-side' {
