@@ -4,7 +4,7 @@ import InlineCss from '../../components/InlineCss.astro';
 import agentSpec from '../../lib/agent-spec.md?raw';
 import powershellSnippet from '../../lib/1time.ps1?raw';
 import appsScriptSnippet from '../../lib/1time.gs?raw';
-import {ProtocolConstants} from '../../lib/protocol.mjs';
+import {shortSaveSchemeVersion} from '../../lib/protocol.mjs';
 import {absoluteUrl, siteUrl} from '../../lib/siteConfig.js';
 
 const title = '1time for Developers — One-Time Secret API and Protocol Spec';
@@ -13,7 +13,7 @@ const appsScriptUsage = `const link = createOneTimeLink('my secret', {expiresInS
 const secret = readOneTimeLink(link).text;`;
 const requestWaitUsage = `KEY=$(npx -y @1time/cli request --wait --note "Stripe test key")`;
 const mcpConfig = `{"mcpServers": {"1time": {"command": "npx", "args": ["-y", "@1time/cli", "mcp"]}}}`;
-const lastUpdated = '2026-12-04';
+const lastUpdated = '2026-12-08';
 const jsonLd = [
     {
         '@context': 'https://schema.org',
@@ -70,7 +70,7 @@ const jsonLd = [
         <div class="dev-actions">
             <button type="button" class="btn btn-primary btn-lg" data-copy-target="agent-spec">Copy the spec for your coding agent</button>
         </div>
-        <p class="dev-meta">Save scheme v{ProtocolConstants.saveSchemeVersion} · Updated {lastUpdated}</p>
+        <p class="dev-meta">Save scheme v{shortSaveSchemeVersion} · Updated {lastUpdated}</p>
 
         <section class="seo-section">
             <h2>Give this to your coding agent</h2>

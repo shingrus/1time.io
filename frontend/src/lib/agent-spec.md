@@ -3,7 +3,7 @@
 > Paste this whole document into your coding agent. It is the complete spec for creating and reading 1time.io one-time links from any language.
 > Canonical implementation: https://github.com/shingrus/1time/blob/master/frontend/src/lib/protocol.mjs
 
-Save scheme v3 · API version 1
+Save scheme v4 (short links) · API version 1
 
 ## What you are building
 
@@ -21,9 +21,9 @@ Implement:
 
 ## Hard rules
 
-- Save with `v: 3` and `readTokenHash`. Never send `hashedKey` on a save. That is the deprecated v2 scheme: it uploads a value that can read and destroy the secret.
-- Generate `randomKey` with a cryptographically secure RNG.
-- Never send `randomKey`, the passphrase, or a full link to any server, log, analytics or crash report. The key belongs only in the URL fragment, never in a path or query string.
+- Create short links: make the id yourself, save with `id`, `v: 4` and `readTokenHash` (section 3). Never send `hashedKey` on a save: it uploads a value that can read and destroy the secret.
+- Generate the token's random part with a cryptographically secure RNG.
+- Never send the token, the passphrase, or a full link to any server, log, analytics or crash report. The key belongs only in the URL fragment, never in a path or query string.
 - `/api/get` and `/api/getFile` are destructive: every successful call uses up a view. Retry only when the response is HTTP `503` and the JSON body is `{"status":"retry"}`. Never retry on a timeout, a network error, or any other status: the view may already be gone.
 - HTTPS only. Plain `http://` is acceptable only for loopback hosts (`127.0.0.1`, `localhost`, `::1`).
 - Identify your client (see section 6).
@@ -34,18 +34,30 @@ Alphabet (64 characters):
 
     ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_
 
-1. `randomKey`: 20 characters. For each secure random byte, take `alphabet[byte % 64]` (unbiased, because 256 is a multiple of 64).
-2. `fullSecretKey = passphrase + randomKey`: plain string concatenation, passphrase first; use `""` when there is no passphrase.
-3. HKDF-SHA256 (RFC 5869, extract-then-expand) with `ikm = UTF-8(fullSecretKey)`, `salt = UTF-8("onetimelink:v2")`, output length 32 bytes:
-   - `info = "encrypt"` gives the AES-256-GCM key
-   - `info = "auth"` gives 32 bytes; lowercase hex of them is `readToken` (64 characters)
-4. `readTokenHash = lowercase_hex(SHA-256(UTF-8(readToken)))`
+To create a link:
+
+1. `key`: 22 characters. For each secure random byte, take `alphabet[byte % 64]` (unbiased, because 256 is a multiple of 64). That is 132 random bits.
+2. `marker`: 2 characters, the day the link expires:
+
+       day    = ceil((nowMs + duration * 1000) / 86400000) mod 3968
+       marker = alphabet[floor(day / 62)] + alphabet[day mod 62]
+
+   `duration` is the number of seconds you send in `duration` (section 4). The second character is always one of `A-Za-z0-9`. It is the same code request links use (section 9): `nowMs 1796126400000`, `duration 259200` gives `day 952`, marker `PW`.
+3. `token = key + marker`: 24 characters. It is the whole fragment of the link.
+4. HKDF-SHA256 (RFC 5869, extract-then-expand) with `salt = UTF-8("onetimelink:v4")`:
+   - `id`: `ikm = UTF-8(token)`, `info = "id"`, 16 bytes. `id = marker + base64url(those 16 bytes)`: 24 characters. The passphrase is not part of the id.
+   - `fullSecretKey = token + passphrase`: plain string concatenation, token first; use `""` when there is no passphrase. With `ikm = UTF-8(fullSecretKey)`, output length 32 bytes: `info = "encrypt"` gives the AES-256-GCM key, and `info = "auth"` gives 32 bytes whose lowercase hex is `readToken` (64 characters).
+5. `readTokenHash = lowercase_hex(SHA-256(UTF-8(readToken)))`
 
 The most common porting bug: `readTokenHash` hashes the 64-character hex string, not the 32 raw bytes it encodes. Get this wrong and every link you create answers `wrong key`.
 
-The salt says `v2` even under save scheme v3. That is correct; do not change it.
+Strength: the key in the link is 132 bits, which meets NIST post-quantum security Category 1 (the AES-128 class). The cipher is AES-256-GCM, but the secret in the link is 132 bits, so the link is the limit; do not describe it as 256-bit.
 
 Library pointers: Go `crypto/hkdf` (1.24+), Python `cryptography.hazmat.primitives.kdf.hkdf.HKDF`, Swift CryptoKit `HKDF<SHA256>`, Kotlin/Java BouncyCastle `HKDFBytesGenerator`, Node and browsers WebCrypto `HKDF`.
+
+### Older format, still accepted
+
+Links made before short links are 42 characters: a 20-character random key plus a 22-character id chosen by the server. They stay readable, and the server still accepts saves in that format (`"v": 3`, no `id`; scheme 0, `hashedKey`, is older still and deprecated). Do not create them with a new client. To read one: `fullSecretKey = passphrase + randomKey` (passphrase first), HKDF-SHA256 with `salt = UTF-8("onetimelink:v2")` (the salt says `v2` even under save scheme v3; do not change it), and the same `encrypt` and `auth` infos as above. There is no `id` derivation: the id is the last 22 characters of the fragment.
 
 ## 2. Encryption
 
@@ -66,21 +78,27 @@ The wire value is raw bytes: `iv || ciphertext || tag`, with no base64 and no do
 
 ## 3. Links
 
-- Text: `https://{host}/v/#{randomKey}{id}`
-- File: `https://{host}/f/#{randomKey}{id}`
+- Text: `https://{host}/v/#{token}`
+- File: `https://{host}/f/#{token}`
 
-- `id` is returned by the server: 22 base64url characters.
-- A 42-character fragment is the format described above: the first 20 are `randomKey`, the last 22 are `id`.
-- A 24-character fragment is a short link `token`: 22 random alphabet characters followed by a 2-character expiry marker (the same encoding as the request expiry code in section 9). The marker decodes to `day = 62 * index(marker[0]) + index(marker[1])`, with indexes in the alphabet; the second index must be below 62, or the link is broken. Read it like this:
-  1. HKDF-SHA256 with `salt = UTF-8("onetimelink:v4")`, output length 32 bytes unless noted.
-  2. `id = marker + base64url(HKDF(ikm = UTF-8(token), info = "id", 16 bytes))`: 24 characters, the marker being the token's last 2 characters. The passphrase is not part of the id.
-  3. With `ikm = UTF-8(token + passphrase)`, `info = "encrypt"` gives the AES key and `info = "auth"` gives the `readToken` (lowercase hex). Call `/api/get` or `/api/getFile` as usual with this `id` and `readToken`; the request and response are unchanged.
-  4. Before calling the API, check the marker: with `day` as above, `today = floor(nowMs / 86400000)` and `distance = (day − today) mod 3968` (non-negative), the link is valid when `distance` is `0` to `33`, or `3967`. Otherwise show it as expired without calling the API.
+`token` is the 24 characters from section 1: the 22-character key and the 2-character expiry marker. Nothing else goes in the fragment. The id is never in the link: both sides derive it from the token.
+
+To create a link:
+
+1. Make the token for the `duration` you will send, and derive `id`, the AES key and `readTokenHash` (section 1).
+2. Encrypt (section 2) and save with `id` and `v: 4` (section 4). The save succeeded only when the answer is `ok` and `newId` equals the `id` you sent. If it is not, no link exists: show an error and do not build one.
+3. Build the link from the token.
+
+To read a link, the fragment length tells the format:
+
+- 24 characters: a short link `token`. The marker decodes to `day = 62 * index(marker[0]) + index(marker[1])`, with indexes in the alphabet; the second index must be below 62, or the link is broken. Then:
+  1. Derive `id`, the AES key and `readToken` as in section 1 (the passphrase is not part of the id). Call `/api/get` or `/api/getFile` as usual with this `id` and `readToken`; the request and response are unchanged.
+  2. Before calling the API, check the marker: with `day` as above, `today = floor(nowMs / 86400000)` and `distance = (day − today) mod 3968` (non-negative), the link is valid when `distance` is `0` to `33`, or `3967`. Otherwise show it as expired without calling the API.
   Vector: `token = AbCdEfGhIjKlMnOpQrStUvBa` gives `id = Ba2PbF8oDTGswHDoAF9jkS-g`. Its `readToken` is `93cd872a75f87f25e162e516b450e698381eb831ed5027f93069315c9baa2482`, and with passphrase `correct horse` it is `d417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209`.
+- 42 characters: the older format (section 1): the first 20 are `randomKey`, the last 22 are `id`.
 - Any other length is a broken link: reject it before calling the API; otherwise a truncated link looks exactly like an already-read secret.
-- Creating short links is not part of this spec yet. Keep creating 42-character links.
-- The passphrase is never part of the link. The recipient receives it through a separate channel.
-- A link's origin is its API host. Self-hosted instances use the same paths.
+
+The passphrase is never part of the link. The recipient receives it through a separate channel. A link's origin is its API host. Self-hosted instances use the same paths.
 
 ## 4. HTTP API
 
@@ -96,16 +114,24 @@ Most outcomes, including failures, return HTTP `200`: always check the `status` 
       "secretMessage": "<base64url iv>.<base64url ciphertext+tag>",
       "readTokenHash": "<64 lowercase hex>",
       "burnTokenHash": "<64 lowercase hex, optional>",
-      "v": 3,
+      "id": "<24 characters, section 1>",
+      "v": 4,
       "duration": 86400,
       "views": 1
     }
 
-- `duration`: seconds, `1` to `2592000` (30 days). Missing or out of range silently becomes `86400`.
+- `id` and `v: 4` go together: `id` without `v: 4`, or `v: 4` without `id`, answers `error`.
+- `duration`: seconds, `1` to `2592000` (30 days). Send the same number you used for the marker. Missing or out of range silently becomes `86400` before the marker is checked, so the marker then usually disagrees and the answer is `clock`.
 - `views`: `1` to `10`, optional, default `1`. Out of range is silently clamped.
 - `burnTokenHash`: optional, makes the secret burnable (see `/api/burn`). Generate 32 random bytes as 64 lowercase hex (the `burnToken`), keep it, and send its SHA-256 over the hex string, as for `readTokenHash`. Never derive it from the link. A malformed value gets `error`; absent means the secret cannot be burned.
 
-Response: `{"status":"ok","newId":"<22 chars>"}`, or `{"status":"error","newId":"0"}` for a malformed body, wrong scheme fields, an empty message, or a server error. No reason is given.
+Answers. Success is only `ok` with `newId` equal to the `id` you sent. All bodies have the form `{"status":"…","newId":"…"}`.
+
+- `200 {"status":"ok","newId":"<id>"}`: stored. Build the link (section 3).
+- `200 {"status":"clock","newId":"0"}`: nothing stored. The server computes `ceil((now + duration * 1000) / 86400000) mod 3968` from its own clock and the `duration` it applies, and accepts a marker whose day is within one day of that, behind or ahead (the difference is taken modulo 3968). Anything else is `clock`. Tell the user that the device clock seems off.
+- `200 {"status":"exists","newId":"0"}`: nothing stored. The id is taken: the server remembers every id it has saved for `duration` plus 3 days, whether the secret is still waiting, was read, burned or expired. This also answers the resend of a save whose first answer was lost. Do not resend the same request. Fail and let the user try again; a new attempt makes a new token.
+- `503 {"status":"retry","newId":"0"}`: another request held the id at that moment; nothing was stored. A client may repeat the identical request or simply fail and let the user try again.
+- `200 {"status":"error","newId":"0"}`: malformed body, an `id` that is not 24 base64url characters with a valid marker, `id` and `v` out of step, a wrong hash, an empty message, or a server error. No reason is given. Do not retry. A host that predates short links answers every save that carries `id` this way, and `/api/ss` has no flag for it (version 4 is stored as scheme 3), so tell the user the server refused the save, that it may be too large, or that a self-hosted server may not support short links yet. Do not fall back to the older format.
 
 Validate `duration` and `views` yourself: the server corrects them silently, so a "90-day" link would expire in one day.
 
@@ -114,13 +140,14 @@ Validate `duration` and `views` yourself: the server corrects them silently, so 
 `multipart/form-data` fields:
 
 - `file`: encrypted bytes (any filename, e.g. `encrypted.bin`)
+- `id`: 24 characters, section 1
 - `readTokenHash`: 64 lowercase hex
 - `burnTokenHash`: optional, as for `saveSecret`
-- `v`: `3`
+- `v`: `4`
 - `duration`: seconds, same rule as above
 - `views`: `1` to `10`, optional
 
-Response: same as `saveSecret`.
+Response: same as `saveSecret`: `ok` with `newId` equal to `id`, `clock`, `exists`, `503 retry` or `error`.
 
 Chunked upload, recommended for anything over a few MiB: a dropped connection then costs one chunk instead of the whole file. Encrypt the file exactly as above, cut the encrypted bytes into 4 MiB slices, and send each slice, in order, as its own request with the same fields, the slice as `file`, and three query parameters:
 
@@ -128,10 +155,20 @@ Chunked upload, recommended for anything over a few MiB: a dropped connection th
 
 - `u`: an upload id you generate, 22 characters from the key alphabet (secure RNG). One per file.
 - `i`: `0` to `n − 1`. `n`: `1` to `63`. Every slice but the last must be exactly 4 MiB (4194304 bytes).
-- `readTokenHash`, `v`, `duration`, `views` and `n` must be the same on every slice, and so must `burnTokenHash`: if one slice sends it, every slice must send it, identical; a slice that differs is rejected, and a missing or out-of-range `duration`, or an out-of-range `views`, gets `400` instead of being clamped.
-- Slices before the last answer `200 {"status":"ok"}`. The request that completes the file answers `200 {"status":"ok","newId":"<22 chars>"}`; until then the file does not exist and no link can be built. The stored file is the same encrypted blob a single request would have stored.
-- Resending a slice is safe as long as its bytes are identical: it lands in the same place, and for an hour after the file is complete any slice returns the same `newId`. A slice index accepts only the bytes first sent for it; different bytes get `400`, so if you re-encrypt the file (for example after a restart), start a new upload with a new `u`. After that hour the upload id is forgotten, and a resend starts a new upload with a new `newId`. Retry a slice after a network error, a timeout, `408`, `429` or any `5xx` (including Cloudflare's `52x`, and `503 {"status":"retry"}` while another request is finishing the file), with backoff. Do not retry `400 {"status":"error"}`: the slice or its fields are wrong.
+- `id`, `v: 4`, `readTokenHash`, `duration`, `views` and `n` must be the same on every slice, and so must `burnTokenHash`: if one slice sends it, every slice must send it, identical; a slice that differs is rejected, and a missing or out-of-range `duration`, or an out-of-range `views`, gets `400` instead of being clamped.
+- Slices before the last answer `200 {"status":"ok"}`. The request that completes the file answers `200 {"status":"ok","newId":"<id>"}`, with `newId` equal to the `id` you sent; until then the file does not exist and no link can be built. The stored file is the same encrypted blob a single request would have stored.
+- `exists` and `clock` on a slice are `200 {"status":"exists"}` and `200 {"status":"clock"}` with no `newId` key, so they are never mistaken for completion. Meanings as for `saveSecret`. The server checks the clock when the upload starts (the first slice it sees for `u`) and again when the last slice completes the file, because the record's lifetime starts then; it claims the id at completion. If either check fails at completion, it deletes the stored slices and the upload, so any further slice for that `u` answers `exists` or `clock`. A request that was already in flight at that moment can get one `500`. Fail; a new attempt needs a new token and a new `u`.
+- Resending a slice is safe as long as its bytes are identical: it lands in the same place. For an hour after the file is complete, any slice returns the same `{"status":"ok","newId":"<id>"}`. After that hour the upload id is forgotten, and a resend answers `exists`, because the id is used. A slice index accepts only the bytes first sent for it; different bytes get `400`, so if you re-encrypt the file (for example after a restart), start a new upload with a new token and a new `u`.
+- Retry a slice after a network error, a timeout, `408`, `429` or any `5xx` (including Cloudflare's `52x`, and `503 {"status":"retry"}` while another request is finishing the file), with backoff, resending identical bytes. Do not retry `400 {"status":"error"}`: the slice or its fields are wrong, or the first slice reached a host that predates short links.
 - An upload unfinished for an hour after its last slice is discarded.
+
+### Older format, still accepted
+
+Third-party clients may still save in the format that came before short links; the server accepts it, and its links stay readable. Do not use it in a new client: it has a 120-bit key and a server-chosen id.
+
+- `saveSecret`: no `id`, `"v": 3`, `readTokenHash`; the answer is `{"status":"ok","newId":"<22 chars>"}` or `{"status":"error","newId":"0"}`. Scheme `0` (`hashedKey` on save) is older still and deprecated.
+- `saveFile`: same fields, no `id`, `v` is `3`, same answer. Chunked uploads work the same way, without `id`; only the request that completes the file carries `newId`.
+- The link is `{randomKey}{id}` (section 1).
 - A host that predates chunked uploads answers the first slice with a `newId`. If any slice before the last returns one, send the whole encrypted file in one request instead.
 
 ### POST /api/get (destructive)
@@ -179,7 +216,7 @@ Request ids (section 9) can be mixed in; the response then also carries `pending
 ### POST /api/ss (capabilities)
 
 No body. The response includes `{"apiVersion":1,"saveSchemes":[0,3]}`; other fields are statistics, ignore them.
-Before saving, confirm `saveSchemes` contains `3`. If it does not, the host is too old: fail with a clear error. Cache the result per host.
+`saveSchemes` lists stored schemes. Short-link saves (`v: 4`) are stored as scheme `3` and have no entry of their own, so this cannot tell you whether a host accepts them: see the `error` answer in `saveSecret`. If `saveSchemes` lacks `3`, the host is too old: fail with a clear error. Cache the result per host.
 
 ## 5. Limits (hosted 1time.io)
 
@@ -213,7 +250,9 @@ Self-reported and never used for access control. It lets us see your integration
 
 ## 7. Test vectors
 
-Produced by the canonical `protocol.mjs`; V1 is also pinned in the Go backend tests. Encryption uses a random IV, so it is not deterministic: test your encryption by round-tripping it through your decryption, then against the live API.
+Produced by the canonical `protocol.mjs`; V1 and the id and read tokens of V6 are also pinned in the Go backend tests. Encryption uses a random IV, so it is not deterministic: test your encryption by round-tripping it through your decryption, then against the live API. V6 uses a fixed IV so that your encryption can be compared byte for byte.
+
+V1 to V5 are the older format (42-character links), which clients still have to read. V6 is the short link you create.
 
 V1: key derivation, no passphrase
 
@@ -247,12 +286,33 @@ V5: link parsing
     randomKey  K7bQ2mXp9vRt4nLw8zYc
     id         AbCdEfGhIjKlMnOpQrStUv
 
+V6: creating a short link (text), fixed token and fixed IV 000102030405060708090a0b
+
+    token          AbCdEfGhIjKlMnOpQrStUvBa
+    marker         Ba
+    id             Ba2PbF8oDTGswHDoAF9jkS-g
+    plaintext      hello from 1time
+
+    no passphrase
+    readToken      93cd872a75f87f25e162e516b450e698381eb831ed5027f93069315c9baa2482
+    readTokenHash  b8c478e99ddd29ced34cdc4f0d9fc22a570d7b7f175a0551dbbccb217e0fa514
+    secretMessage  AAECAwQFBgcICQoL.4tY_-7goDqcZGnxoiVqIFv2tEzF_2K8HFMJZvtfRLgc
+
+    passphrase "correct horse" (same id)
+    readToken      d417b1252ce098160c2cb90034ee253172d9aae982dae4bd1664debb01928209
+    readTokenHash  4b7afc4fe8c3a13f8818291852b6a56598384e153afccd19154d037023006356
+    secretMessage  AAECAwQFBgcICQoL.MaZYxDpW9Mj_w9Ci3Xl_yap3h0DQKRZP1VoJA7QGZFI
+
+    The save request carries secretMessage, readTokenHash, id, "v": 4 and a duration; the link is https://1time.io/v/#AbCdEfGhIjKlMnOpQrStUvBa
+
 ## 8. Done checklist
 
-- [ ] V1 to V5 pass as unit tests
-- [ ] Saves send `v: 3` and `readTokenHash`, never `hashedKey`
+- [ ] V1 to V6 pass as unit tests
+- [ ] Saves send `id`, `v: 4` and `readTokenHash`, never `hashedKey`; every file slice carries the same `id`
+- [ ] A save counts as done only when `newId` equals the `id` sent; `clock`, `exists`, `error` and `503 retry` show an error and build no link
+- [ ] The link is `/v/#` or `/f/#` plus the 24-character token and nothing else
 - [ ] Live round trip on https://1time.io: a text link and a file link created by your client open correctly in a browser
-- [ ] Links created in the 1time.io web app, with and without a passphrase, open in your client
+- [ ] Links created in the 1time.io web app, with and without a passphrase, open in your client, and so do 42-character links
 - [ ] A second read returns `no message`
 - [ ] A wrong passphrase returns `wrong key`, and the correct one still works afterwards
 - [ ] Reads retry only on `503` with `{"status":"retry"}`
@@ -352,4 +412,4 @@ Vectors:
 
 ## Versioning
 
-Current save scheme: v3. Scheme 0 (v2, `hashedKey` on save) is still accepted so old clients keep working, but it is deprecated; new clients must not use it. Check `/api/ss` for what a host supports.
+Current save scheme: v4, short links (a client-made 24-character `id`, stored as a scheme 3 record). Scheme 3 without `id` (42-character links) and scheme 0 (`hashedKey` on save) are still accepted so existing clients and links keep working; new clients must not create them. `/api/ss` does not list v4 (section 4).

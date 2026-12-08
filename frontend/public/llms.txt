@@ -13,6 +13,7 @@ Key facts:
 - Encrypted file sharing: send files up to 250 MB with one-time download links
 - File metadata protection: filename, MIME type, and size stay inside the encrypted payload
 - Optional passphrase support for file links
+- Short links: `https://1time.io/v/#` (text) or `/f/#` (file) plus 24 characters, a 22-character random key and a 2-character expiry marker. The key has 132 bits, which meets NIST post-quantum security Category 1; the cipher is AES-256-GCM. Links made earlier have 42 characters and still open
 - No account required
 - Link previews cannot consume a secret: every API endpoint is POST-only and revealing a secret requires an explicit user action, so chat unfurlers, mail security gateways, and antivirus URL scanners that issue passive GET requests cannot destroy a link before the recipient opens it
 - The server stores nothing that can read or destroy a secret: the sender uploads only a SHA-256 hash of the read token, never the token itself, so neither a database dump nor an intercepted upload can retrieve or consume a link — reading requires the preimage, which only a holder of the link can derive
@@ -41,7 +42,7 @@ Key facts:
 
 - [Secure file sharing app](https://1time.io/secure-file-sharing/): Browser-side encryption before upload, optional passphrase for file links
 - Several files in one link: pick or drop multiple files in the web form and the browser packs them into a single uncompressed zip (`1timeio-files.zip`) before encryption; the recipient downloads one file, and the 250 MB limit applies to the total
-- One-time file link format: `https://1time.io/f/#...` (decryption key lives only in the URL fragment)
+- One-time file link format: `https://1time.io/f/#<24 characters>` (the key lives only in the URL fragment; older 42-character links still open)
 - CLI support for encrypted file upload and download via `1time send-file` and `1time read-file`
 
 ## Pages in Spanish (en español)
@@ -90,7 +91,7 @@ Key facts:
 
 Developer facts:
 - No API key, account, or signup is required to create or read links through the API
-- Encryption is client-side, so the API only ever receives ciphertext: AES-256-GCM with keys derived by HKDF-SHA256 (salt `onetimelink:v2`); the current save scheme is v3, which uploads only SHA-256 of the read token
+- Encryption is client-side, so the API only ever receives ciphertext: AES-256-GCM with keys derived by HKDF-SHA256. The current save scheme is v4: the client makes a 24-character token (salt `onetimelink:v4`), derives the storage id from it, sends `id` with `v: 4`, and uploads only SHA-256 of the read token. The older scheme v3 (42-character links, server-chosen id, salt `onetimelink:v2`) is still accepted
 - Endpoints, all POST: `/api/saveSecret`, `/api/saveFile`, `/api/get`, `/api/getFile`, `/api/secretStatus` (non-consuming), `/api/burn` (the creator's burn token deletes a secret and all its remaining views), `/api/ss` (supported schemes)
 - Limits: 1 to 10 views per link, expiry from 1 second to 30 days (default 1 day), files up to 250 MB, roughly 45 saves and 60 reads per minute per IP
 - Reads are destructive: `/api/get` and `/api/getFile` consume a view, and only HTTP 503 with body `{"status":"retry"}` is safe to retry

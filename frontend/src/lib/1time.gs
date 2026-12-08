@@ -32,9 +32,10 @@ function oneTimeRandomBytes_(count) {
   return oneTimeUnsigned_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, uuids)).slice(0, count);
 }
 
-function oneTimeRandomKey_() {
+function oneTimeNewToken_(expiresInSeconds) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-  return Array.from(oneTimeRandomBytes_(20), (byte) => alphabet[byte & 63]).join('');
+  const day = Math.ceil((Date.now() + expiresInSeconds * 1000) / 86400000) % 3968;
+  return Array.from(oneTimeRandomBytes_(22), (byte) => alphabet[byte & 63]).join('') + alphabet[Math.floor(day / 62)] + alphabet[day % 62];
 }
 
 function oneTimeHkdf_(material, info, salt = 'onetimelink:v2') {
@@ -57,10 +58,12 @@ function oneTimeShortKeys_(token, passphrase) {
   const salt = 'onetimelink:v4';
   const material = oneTimeUtf8_(token + passphrase);
   const readToken = oneTimeHex_(oneTimeHkdf_(material, 'auth', salt));
+  const hashBytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, readToken);
   return {
     id: token.slice(22) + oneTimeBase64Url_(oneTimeHkdf_(oneTimeUtf8_(token), 'id', salt).slice(0, 16)),
     aesKey: oneTimeHkdf_(material, 'encrypt', salt),
     readToken,
+    readTokenHash: oneTimeHex_(oneTimeUnsigned_(hashBytes)),
   };
 }
 
@@ -98,7 +101,7 @@ function oneTimeParseLink_(link) {
   return {origin: match[1], randomKey: match[2].slice(0, 20), id: match[2].slice(20)};
 }
 
-function oneTimeApi_(origin, endpoint, body) {
+function oneTimeApi_(origin, endpoint, body, retries = 3) {
   const request = {
     method: 'post',
     contentType: 'application/json',
@@ -110,7 +113,7 @@ function oneTimeApi_(origin, endpoint, body) {
     const code = response.getResponseCode();
     let json = null;
     try { json = JSON.parse(response.getContentText()); } catch (error) {}
-    if (code === 503 && json && json.status === 'retry' && attempt < 4) {
+    if (code === 503 && json && json.status === 'retry' && attempt <= retries) {
       Utilities.sleep(250 * attempt);
       continue;
     }
@@ -127,19 +130,21 @@ function createOneTimeLink(secret, options) {
   }
   if (!Number.isInteger(views) || views < 1 || views > 10) throw new Error('views must be an integer from 1 to 10.');
   const origin = oneTimeOrigin_(host);
-  const randomKey = oneTimeRandomKey_();
-  const keys = oneTimeKeys_(passphrase, randomKey);
+  const token = oneTimeNewToken_(expiresInSeconds);
+  const keys = oneTimeShortKeys_(token, passphrase);
   const response = oneTimeApi_(origin, 'saveSecret', {
     secretMessage: oneTimeEncrypt_(secret, keys.aesKey),
     readTokenHash: keys.readTokenHash,
-    v: 3,
+    id: keys.id,
+    v: 4,
     duration: expiresInSeconds,
     views,
-  });
-  if (response.status !== 'ok' || !/^[A-Za-z0-9_-]{22}$/.test(response.newId)) {
-    throw new Error('The server did not accept the secret.');
-  }
-  return `${origin}/v/#${randomKey}${response.newId}`;
+  }, 0);
+  if (response.status === 'clock') throw new Error('Your device clock seems off. Fix it and try again.');
+  if (response.status === 'exists') throw new Error('Could not create the link. Try again.');
+  if (response.status === 'error') throw new Error('The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet.');
+  if (response.status !== 'ok' || response.newId !== keys.id) throw new Error('The server did not accept the secret.');
+  return `${origin}/v/#${token}`;
 }
 
 function readOneTimeLink(link, passphrase = '') {
