@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-import {createShortToken, encryptShortSecretMessage, expiryCode} from '../src/lib/protocol.mjs';
+import {createShortToken, decryptShortSecretMessage, encryptShortSecretMessage, expiryCode} from '../src/lib/protocol.mjs';
 
 const apiOrigin = process.argv[2];
 const fakeOrigin = 'https://local.test';
@@ -65,7 +65,8 @@ function liveFetch(url, options) {
 const UrlFetchApp = {
     fetch: (url, options) => {
         state.fetches.push({url, ...options});
-        const reply = state.live ? liveFetch(url, options) : state.queue.shift();
+        const next = state.live ? null : state.queue.shift();
+        const reply = state.live ? liveFetch(url, options) : typeof next === 'function' ? next(JSON.parse(options.payload)) : next;
         assert.ok(reply, 'no scripted response left');
         return {getResponseCode: () => reply.code, getContentText: () => reply.body};
     },
@@ -96,6 +97,16 @@ let failed = 0;
 function check(name, body) {
     try {
         body();
+        console.log(`PASS ${name}`);
+    } catch (error) {
+        failed++;
+        console.log(`FAIL ${name} -- ${error.message}`);
+    }
+}
+
+async function checkAsync(name, body) {
+    try {
+        await body();
         console.log(`PASS ${name}`);
     } catch (error) {
         failed++;
@@ -171,10 +182,13 @@ check('tampered ciphertext is rejected', () => {
     assert.throws(() => call(context, 'oneTimeDecrypt_', `${iv}.${bytes.toString('base64url')}`, aesKey));
 });
 
-check('random key is 20 alphabet characters and differs between draws', () => {
-    const first = call(context, 'oneTimeRandomKey_');
-    assert.ok(first.length === 20 && alphabet.test(first));
-    assert.notEqual(first, call(context, 'oneTimeRandomKey_'));
+check('new token is 24 alphabet characters with the protocol marker and differs between draws', () => {
+    for (const seconds of [1, 3600, 86400, 2592000]) {
+        const first = call(context, 'oneTimeNewToken_', seconds);
+        assert.ok(first.length === 24 && alphabet.test(first) && /[A-Za-z0-9]/.test(first[23]));
+        assert.equal(first.slice(22), expiryCode(Date.now(), seconds));
+        assert.notEqual(first, call(context, 'oneTimeNewToken_', seconds));
+    }
 });
 
 check('two encryptions use different IVs', () => {
@@ -234,26 +248,48 @@ check('invalid options rejected before any request', () => {
     assert.equal(state.fetches.length, 0);
 });
 
-const savedId = 'AbCdEfGhIjKlMnOpQrStUv';
+const accept = (body) => json(200, {status: 'ok', newId: body.id});
 
-check('save request shape', () => {
-    reset([json(200, {status: 'ok', newId: savedId})]);
+check('save request shape: 24-character fragment, derived id, v 4, no retry', () => {
+    reset([accept]);
     const link = call(context, 'createOneTimeLink', 'hello', {expiresInSeconds: 3600, views: 2});
-    assert.ok(link.startsWith('https://1time.io/v/#') && link.endsWith(savedId) && link.length === 'https://1time.io/v/#'.length + 42);
+    const token = link.slice('https://1time.io/v/#'.length);
+    assert.ok(link.startsWith('https://1time.io/v/#') && token.length === 24 && alphabet.test(token));
     const request = state.fetches[0];
     assert.equal(request.url, 'https://1time.io/api/saveSecret?src=gas');
     assert.equal(request.headers, undefined);
     assert.equal(request.contentType, 'application/json');
     const body = JSON.parse(request.payload);
-    assert.deepEqual(Object.keys(body).sort(), ['duration', 'readTokenHash', 'secretMessage', 'v', 'views']);
-    assert.equal(body.v, 3);
+    assert.deepEqual(Object.keys(body).sort(), ['duration', 'id', 'readTokenHash', 'secretMessage', 'v', 'views']);
+    assert.equal(body.v, 4);
     assert.equal(body.duration, 3600);
     assert.equal(body.views, 2);
+    assert.equal(request.payload.includes(token.slice(0, 22)), false);
 });
 
-check('save failure is reported', () => {
-    reset([json(200, {status: 'error', newId: '0'})]);
-    rejects(() => call(context, 'createOneTimeLink', 'hello'), /did not accept/);
+await checkAsync('created token matches protocol.mjs for id, read token hash and ciphertext', async () => {
+    reset([accept]);
+    const link = call(context, 'createOneTimeLink', 'sealed', {passphrase: 'phrase'});
+    const token = link.split('#')[1];
+    const body = JSON.parse(state.fetches[0].payload);
+    const expected = await encryptShortSecretMessage('sealed', token, 'phrase');
+    assert.equal(body.id, expected.id);
+    assert.equal(body.readTokenHash, expected.readTokenHash);
+    assert.equal(await decryptShortSecretMessage(body.secretMessage, token, 'phrase'), 'sealed');
+});
+
+check('save answers: clock, exists, error and a wrong id fail, each after one request', () => {
+    for (const [reply, pattern] of [
+        [json(200, {status: 'clock', newId: '0'}), /device clock seems off/],
+        [json(200, {status: 'exists', newId: '0'}), /Could not create the link/],
+        [json(200, {status: 'error', newId: '0'}), /too large, or the server, if self-hosted/],
+        [json(200, {status: 'ok', newId: 'x'.repeat(24)}), /did not accept/],
+        [json(503, {status: 'retry', newId: '0'}), /HTTP 503/],
+    ]) {
+        reset([reply]);
+        rejects(() => call(context, 'createOneTimeLink', 'hello'), pattern);
+        assert.equal(state.fetches.length, 1);
+    }
 });
 
 const read = () => call(context, 'readOneTimeLink', goodLink);

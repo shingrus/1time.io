@@ -1,6 +1,6 @@
 # Short link format (spec)
 
-Status: steps 1 (read everywhere), 2 (the website creates new links) and the first part of step 3 (the CLI, with the MCP server, and the Chrome extension create new links) are implemented; the Zapier app and the published docs are not.
+Status: steps 1 (read everywhere), 2 (the website creates new links) and the first part of step 3 (the CLI, with the MCP server, and the Chrome extension create new links) are implemented, and `agent-spec.md`, `/developers` and `llms.txt` describe creating short links (the snippets on `/developers` follow in a separate change); the Zapier app and the blog posts' remaining copy are not updated.
 
 ## Goal
 
@@ -160,7 +160,7 @@ AES-256-GCM, but the strength is that of the key in the link.
    id).
 3. **After that:** CLI (with the MCP server) and the Chrome extension create new links, with no fallback to old links: a server that refuses `id` with `v: 4` (an old self-hosted one answers `{"status":"error","newId":"0"}`) makes them fail with "The server refused the save. It may be too large, or the server, if self-hosted, does not support short links yet." (a current server gives the same `error` answer for oversized input). Then the Zapier app does. Request links stay at 120 bits. `agent-spec.md`,
    `llms.txt`, `/developers`, AGENTS.md and the HKDF and quantum blog posts
-   describe the new format and carry the corrected strength claims.
+   describe the new format and carry the corrected strength claims (done).
 
 `protocol.mjs` stays the single source and is re-synced into `cli/`, `zap/` and
 `extension/`. A shared test vector for the id, marker and read token is pinned in

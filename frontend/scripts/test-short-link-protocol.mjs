@@ -52,6 +52,26 @@ test('vector: token to id, read token and hash', async () => {
     assert.equal(await hashReadToken(protectedLink.readToken), vectorPassphraseReadTokenHash);
 });
 
+test('vector: creating a text link with a fixed IV (agent-spec V6)', async () => {
+    const randomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    Object.defineProperty(globalThis.crypto, 'getRandomValues', {
+        configurable: true,
+        value: (bytes) => (bytes.length === 12 ? bytes.set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) || bytes : randomValues(bytes)),
+    });
+    try {
+        const plain = await encryptShortSecretMessage('hello from 1time', vectorToken);
+        assert.equal(plain.id, vectorId);
+        assert.equal(plain.readTokenHash, vectorReadTokenHash);
+        assert.equal(plain.encryptedMessage, 'AAECAwQFBgcICQoL.4tY_-7goDqcZGnxoiVqIFv2tEzF_2K8HFMJZvtfRLgc');
+
+        const protectedSecret = await encryptShortSecretMessage('hello from 1time', vectorToken, vectorPassphrase);
+        assert.equal(protectedSecret.readTokenHash, vectorPassphraseReadTokenHash);
+        assert.equal(protectedSecret.encryptedMessage, 'AAECAwQFBgcICQoL.MaZYxDpW9Mj_w9Ci3Xl_yap3h0DQKRZP1VoJA7QGZFI');
+    } finally {
+        Object.defineProperty(globalThis.crypto, 'getRandomValues', {configurable: true, value: randomValues});
+    }
+});
+
 test('the id starts with the marker and has 24 characters', async () => {
     const token = createShortToken(86400, now);
     const {id} = await deriveShortLink(token);
