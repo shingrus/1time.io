@@ -11,7 +11,7 @@ const description = 'Kostenlos einen Einmal-Link erstellen, um ein Passwort, ein
 const faqItems = [
     {question: 'Ist 1time.io sicher?', answer: 'Der Inhalt wird vor dem Senden in Ihrem Browser mit AES-256-GCM verschlüsselt, und der Schlüssel zum Entschlüsseln erreicht nie den Server. Weder 1time.io noch jemand mit Zugriff auf den Server kann also lesen, was Sie teilen. Der Code ist Open Source (MIT-Lizenz) und für alle einsehbar.'},
     {question: 'Brauche ich ein Konto oder eine App?', answer: 'Nein. 1time.io funktioniert in jedem Browser, auch auf dem Smartphone, ohne Anmeldung und ohne App. Auch der Empfänger braucht kein Konto.'},
-    {question: 'Kann ich den Link per E-Mail, WhatsApp oder SMS schicken?', answer: 'Ja. In der Nachricht steht nur der Link, nicht das Passwort. Nach dem Lesen bleibt im Chat nur ein Link zurück, der nicht mehr funktioniert. Solange er ungelesen ist, kann ihn aber jeder öffnen, der ihn hat. Zusätzlichen Schutz bietet eine Passphrase, die Sie über einen anderen Kanal mitteilen.'},
+    {question: 'Kann ich den Link per E-Mail, WhatsApp oder SMS schicken?', answer: 'Ja. In der Nachricht steht nur der Link, nicht das Passwort. Nach dem Lesen bleibt im Chat nur ein Link zurück, der nicht mehr funktioniert. Solange er ungelesen ist, kann ihn aber jeder öffnen, der ihn hat. Wenn Sie fürchten, dass die Nachricht beim Falschen landet, legen Sie eine Passphrase fest und nennen Sie sie auf anderem Weg.'},
     {question: 'Was ist der Unterschied zu Password Pusher?', answer: 'Beide erzeugen Links, die ablaufen. Laut Dokumentation verschlüsselt Password Pusher die Daten auf seinem Server, nicht im Browser: Der Server erhält den Inhalt also im Klartext. 1time.io verschlüsselt im Browser, und der Server erhält nur verschlüsselte Daten, nie den Schlüssel.'},
 ];
 
@@ -75,7 +75,7 @@ const jsonLd = [
                 <li><strong>Nach dem Lesen wird die Kopie auf dem Server gelöscht.</strong> Der Link führt dann zu nichts mehr. Was der Empfänger kopiert, gespeichert oder per Screenshot festgehalten hat, wird dadurch nicht gelöscht.</li>
                 <li><strong>Ungelesene Inhalte laufen ab.</strong> Sie werden nach der gewählten Frist gelöscht, zwischen 1 Stunde und 30 Tagen.</li>
                 <li><strong>Standardmäßig ein Aufruf.</strong> Brauchen mehrere Personen dasselbe Geheimnis, können Sie 2, 3, 5 oder 10 Aufrufe erlauben.</li>
-                <li><strong>Ein Link, der nicht mehr funktioniert, kann benutzt worden oder abgelaufen sein.</strong> Prüfen Sie die Gültigkeitsdauer, den vollständigen Link und gegebenenfalls die Passphrase. Ein fehlgeschlagener Aufruf allein beweist keinen fremden Zugriff. Ändern Sie das Passwort, wenn Sie einen konkreten Grund zur Annahme haben, dass es weitergegeben wurde.</li>
+                <li><strong>Link funktioniert nicht mehr?</strong> Meist wurde er schon gelesen oder ist abgelaufen. Prüfen Sie auch, ob er vollständig kopiert wurde und die Passphrase stimmt. Ein fehlgeschlagener Aufruf allein beweist keinen fremden Zugriff. Ändern Sie das Passwort nur, wenn Sie einen konkreten Verdacht haben.</li>
             </ul>
 
             <h2>Link in vier Schritten erstellen</h2>

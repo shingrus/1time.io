@@ -12,7 +12,7 @@ const faqItems = [
     {question: '¿Es seguro 1time.io?', answer: 'Sí. El contenido se cifra en tu navegador con AES-256-GCM antes de enviarse, y la clave para descifrarlo nunca llega al servidor. Ni 1time.io ni quien acceda al servidor puede leer lo que compartes. El código es abierto (licencia MIT), así que cualquiera puede comprobarlo.'},
     {question: '¿Qué pasa si nadie abre el enlace?', answer: 'Caduca al terminar el plazo que elegiste, de 1 hora a 30 días, y los datos cifrados se borran igualmente. Nada se queda guardado indefinidamente.'},
     {question: '¿Necesito una cuenta o instalar algo?', answer: 'No. 1time.io funciona en cualquier navegador, también desde el teléfono, sin registro y sin instalar ninguna aplicación. El destinatario tampoco necesita cuenta.'},
-    {question: '¿Puedo enviar el enlace por WhatsApp o por correo?', answer: 'Sí. El canal solo transporta el enlace, no la contraseña. Una vez abierto, el enlace deja de funcionar, así que en el chat o en el correo queda una dirección muerta. Si te preocupa que alguien intercepte el mensaje, añade una frase de acceso y compártela por otro canal.'},
+    {question: '¿Puedo enviar el enlace por WhatsApp o por correo?', answer: 'Sí. El canal solo transporta el enlace, no la contraseña. Cuando se lee el secreto, el enlace deja de funcionar, así que en el chat o en el correo queda una dirección muerta. Si te preocupa que alguien intercepte el mensaje, añade una frase de acceso y compártela por otro canal.'},
     {question: '¿Para qué sirve la frase de acceso?', answer: 'Es una contraseña adicional y opcional. Si la añades, el destinatario necesita el enlace y la frase para leer el secreto. Envía cada uno por un canal distinto, por ejemplo el enlace por correo y la frase por teléfono.'},
     {question: '¿Qué diferencia hay con One Time Secret o Password Pusher?', answer: 'Los tres crean enlaces que caducan, pero One Time Secret y Password Pusher reciben el secreto sin cifrar y lo cifran en su servidor. 1time.io lo cifra en tu navegador, de modo que el servidor solo recibe datos cifrados y nunca la clave.'},
 ];
@@ -75,8 +75,9 @@ const jsonLd = [
             <h2>¿Qué es un enlace de un solo uso?</h2>
             <p>
                 Un enlace de un solo uso, también llamado link de un solo uso, enlace que se autodestruye o nota
-                que se autodestruye, es una URL que muestra su contenido una sola vez. Cuando el destinatario la
-                abre, el servidor borra los datos y la misma dirección deja de funcionar. Así, una contraseña no se
+                que se autodestruye, es una URL que muestra su contenido una sola vez. Cuando el destinatario pulsa
+                para ver el contenido, el servidor borra los datos y la misma dirección deja de funcionar. Abrir la
+                página no basta: las vistas previas de WhatsApp o Teams no gastan el enlace. Así, una contraseña no se
                 queda guardada en WhatsApp, en el correo ni en el historial de un chat: en la conversación solo
                 queda un enlace muerto.
             </p>
@@ -122,7 +123,7 @@ const jsonLd = [
             <p>
                 Los mensajes temporales de WhatsApp desaparecen al cabo de 24 horas, 7 días o 90 días, pero hasta
                 entonces siguen en los dos teléfonos y se pueden reenviar o copiar. Un enlace de un solo uso deja de
-                funcionar en cuanto se abre, y su contenido no se queda en ningún chat ni copia de seguridad: en la
+                funcionar en cuanto se lee el contenido, y su contenido no se queda en ningún chat ni copia de seguridad: en la
                 conversación solo queda el enlace, que ya no abre.
             </p>
 

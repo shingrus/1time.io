@@ -11,7 +11,7 @@ const description = 'Crie um link de uso único para senhas e arquivos. Criptogr
 const faqItems = [
     {question: 'O 1time.io é seguro?', answer: 'O conteúdo é criptografado no seu navegador com AES-256-GCM antes de ser enviado, e a chave para abri-lo nunca chega ao servidor. Por isso, nem o 1time.io nem quem tenha acesso ao servidor consegue ler o que você compartilha. O código é open source (licença MIT) e qualquer pessoa pode conferi-lo.'},
     {question: 'Preciso criar conta ou instalar um aplicativo?', answer: 'Não. O 1time.io funciona em qualquer navegador, inclusive no celular, sem cadastro e sem aplicativo. O destinatário também não precisa de conta.'},
-    {question: 'Posso mandar o link por WhatsApp ou e-mail?', answer: 'Pode. O que vai na mensagem é só o link, não a senha. Depois que o conteúdo é lido, no chat sobra apenas um link que não funciona mais. Enquanto não for lido, porém, qualquer pessoa com o link pode abri-lo. Para se proteger, adicione uma frase secreta e combine-a por outro canal.'},
+    {question: 'Posso mandar o link por WhatsApp ou e-mail?', answer: 'Pode. O que vai na mensagem é só o link, não a senha. Depois que o conteúdo é lido, no chat sobra apenas um link que não funciona mais. Enquanto não for lido, porém, qualquer pessoa com o link pode abri-lo. Se tiver medo de mandar para a pessoa errada, adicione uma frase secreta e passe-a por outro canal.'},
     {question: 'Qual é a diferença para o Password Pusher?', answer: 'Os dois criam links que expiram. Segundo a documentação, o Password Pusher criptografa os dados no próprio servidor, e não no navegador: o servidor recebe o conteúdo em texto legível. O 1time.io criptografa no seu navegador, e o servidor só recebe dados criptografados, nunca a chave.'},
 ];
 
@@ -71,11 +71,11 @@ const jsonLd = [
 
             <h2>Como funciona um link temporário no 1time.io</h2>
             <ul>
-                <li><strong>Abrir o link não basta para consumi-lo.</strong> O conteúdo só é descriptografado quando o destinatário confirma que quer exibi-lo ou baixar o arquivo. Por isso, as prévias de link geradas pelos aplicativos de mensagem não o consomem.</li>
+                <li><strong>Abrir o link não é o mesmo que ler o conteúdo.</strong> O conteúdo só é descriptografado quando o destinatário confirma que quer exibi-lo ou baixar o arquivo. Por isso, as prévias de link geradas pelos aplicativos de mensagem não o consomem.</li>
                 <li><strong>Depois da leitura, a cópia no servidor é apagada.</strong> O link deixa de dar acesso ao conteúdo. Já o que o destinatário copiou, salvou ou capturou na tela não é apagado.</li>
                 <li><strong>Sem leitura, o conteúdo expira.</strong> Ele é apagado ao fim do prazo escolhido, de 1 hora a 30 dias.</li>
                 <li><strong>Uma visualização por padrão.</strong> Se mais de uma pessoa precisa do mesmo segredo, você pode permitir 2, 3, 5 ou 10 visualizações.</li>
-                <li><strong>Um link que não funciona mais pode ter sido usado ou ter expirado.</strong> Confira o prazo de validade, o link completo e, se houver, a frase secreta. Uma falha ao abrir o link, sozinha, não comprova acesso por outra pessoa. Se houver motivo concreto para achar que a senha vazou, troque-a.</li>
+                <li><strong>O link não abre mais?</strong> Na maioria das vezes, ele já foi lido ou expirou. Confira também se foi copiado inteiro e se a frase secreta está certa. Uma falha ao abrir o link, sozinha, não comprova acesso por outra pessoa. Troque a senha só se houver motivo concreto para achar que ela vazou.</li>
             </ul>
 
             <h2>Criar um link em quatro passos</h2>

@@ -1,0 +1,134 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import InlineCss from '../../components/InlineCss.astro';
+import NewMessageForm from '../../components/NewMessageForm.astro';
+import {absoluteUrl, siteHost} from '../../lib/siteConfig.js';
+import {pageAlternates} from '../../lib/i18n.js';
+
+const title = 'Tek kullanımlık link oluşturun: şifre ve dosya gönderin';
+const description = 'Şifre, API anahtarı ya da dosya için tek kullanımlık link oluşturun. Tarayıcıda şifrelenir, okunduktan sonra silinir. Ücretsiz, kayıt gerekmez.';
+
+const faqItems = [
+    {question: 'Güvenli mi?', answer: 'Not, gönderilmeden önce doğrudan tarayıcınızda şifrelenir (AES-256-GCM). Anahtar linkte kalır ve sunucuya gitmez; bu yüzden ne biz ne de sunucuya erişen biri içeriği okuyabilir. Kaynak kod açık, MIT lisanslı.'},
+    {question: 'Üye olmam ya da uygulama indirmem gerekiyor mu?', answer: 'Hayır. Telefon dahil her tarayıcıda çalışır. Alıcının da linkten başka bir şeye ihtiyacı yok.'},
+    {question: 'Linki WhatsApp’tan, e-postayla ya da SMS’le gönderebilir miyim?', answer: 'Evet. Sohbette şifrenin kendisi değil, yalnızca link kalır; okununca link de çalışmaz olur. Ama açılana kadar linke sahip olan herkes notu okuyabilir. Link yanlış kişiye gidebilecekse parolayla koruyun ve parolayı ayrıca iletin.'},
+    {question: 'Password Pusher’dan farkı ne?', answer: 'İkisi de süreli linkler oluşturur. Ancak belgelerine göre Password Pusher verileri kendi sunucusunda şifreliyor; yani sunucu içeriği açık hâliyle görüyor. 1time.io ise tarayıcıda şifreler: sunucuya yalnızca şifreli veri gider, anahtar gitmez.'},
+];
+
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'WebApplication',
+        name: siteHost,
+        url: absoluteUrl('/tr/'),
+        inLanguage: 'tr',
+        description,
+        applicationCategory: 'SecurityApplication',
+        operatingSystem: 'Any',
+        offers: {'@type': 'Offer', price: '0', priceCurrency: 'TRY'},
+        featureList: 'Tek kullanımlık linkler, tarayıcıda AES-256-GCM şifreleme, zero-knowledge, 1 saatten 30 güne kadar geçerlilik süresi, varsayılan olarak tek görüntüleme (isteğe bağlı 10’a kadar), 250 MB’a kadar dosyalar, link parolası, kayıt gerekmez, açık kaynak',
+        dateModified: '2026-12-10',
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        inLanguage: 'tr',
+        mainEntity: faqItems.map((item) => ({
+            '@type': 'Question',
+            name: item.question,
+            acceptedAnswer: {'@type': 'Answer', text: item.answer},
+        })),
+    },
+];
+---
+<BaseLayout
+    title={title}
+    description={description}
+    canonical="/tr/"
+    lang="tr"
+    alternates={pageAlternates.home}
+    ogImageAlt={`${siteHost}: şifre, API anahtarı ve dosyalar için tek kullanımlık link`}
+>
+    <InlineCss slot="head" name="home" />
+    <script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} is:inline></script>
+
+    <div class="share-flow-page">
+        <nav class="share-mode-nav" aria-label="Ne göndermek istiyorsunuz?">
+            <a href="/tr/" class="share-mode-link share-mode-link-active">Metin veya şifre</a>
+            <a href="/tr/dosya-gonder/" class="share-mode-link">Dosya</a>
+        </nav>
+
+        <NewMessageForm lang="tr" />
+
+        <section class="seo-section">
+            <h1>Tek kullanımlık link oluşturun</h1>
+            <p>
+                Şifrenizi, API anahtarınızı ya da herhangi bir notu yapıştırın veya bir dosya seçin. Alıcının notu bir
+                kez okuyabileceği ya da dosyayı bir kez indirebileceği bir link alırsınız. Her şey doğrudan tarayıcınızda
+                şifrelenir: sunucuda yalnızca şifreli veri durur, anahtar bizde değil. Ücretsiz, kayıt gerekmez.
+            </p>
+
+            <h2>Tek kullanımlık link nasıl çalışır?</h2>
+            <ul>
+                <li><strong>Linki açmak, notu okumak demek değil.</strong> Not, ancak alıcı düğmeye basıp metni gösterdiğinde ya da dosyayı indirdiğinde çözülür. Bu yüzden WhatsApp veya Telegram’ın link önizlemesi linki tüketmez.</li>
+                <li><strong>Okunduktan sonra silinir.</strong> Sunucudaki kopya silinir ve link artık hiçbir şey açmaz. Ama alıcının kopyaladığı ya da kaydettiği şey onda kalır.</li>
+                <li><strong>Okunmayan not da silinir</strong>, seçtiğiniz süre dolunca: 1 saatten 30 güne kadar.</li>
+                <li><strong>Varsayılan: tek görüntüleme.</strong> Notu birkaç kişi görecekse 2, 3, 5 ya da 10 görüntülemeye izin verin.</li>
+                <li><strong>Link açılmıyor mu?</strong> Ya daha önce okundu ya da süresi doldu. Linkin eksiksiz kopyalandığını ve parolanın doğru olduğunu kontrol edin. Bu tek başına notun ele geçirildiği anlamına gelmez; ama şüphelenmek için somut bir nedeniniz varsa hesabın şifresini değiştirin.</li>
+            </ul>
+
+            <h2>Dört adımda link oluşturun</h2>
+            <ol>
+                <li>Notu yukarıdaki alana yapıştırın. Belgeler için <a href="/tr/dosya-gonder/">Dosya</a> sekmesini kullanın.</li>
+                <li>Geçerlilik süresini ve linkin kaç kez açılabileceğini seçin.</li>
+                <li>İsterseniz linki parolayla koruyun ve parolayı alıcıya başka bir yoldan iletin.</li>
+                <li>“Link oluştur”a basın ve linki WhatsApp, e-posta, SMS ya da iş sohbetinden gönderin.</li>
+            </ol>
+
+            <h2>Kısaca</h2>
+            <dl class="glossary">
+                <dt>Şifreleme</dt>
+                <dd>Doğrudan tarayıcıda AES-256-GCM; anahtar HKDF-SHA256 ile türetilir.</dd>
+                <dt>Anahtar nerede?</dt>
+                <dd>Linkin kendisinde, # işaretinden sonra. Tarayıcı bu kısmı sunucuya göndermez.</dd>
+                <dt>Sunucuda ne var?</dt>
+                <dd>Yalnızca şifreli veri. Anahtar yok.</dd>
+                <dt>Dosyalar</dt>
+                <dd>250 MB’a kadar. Dosya adı ve türü de şifrelenir.</dd>
+                <dt>Ücret</dt>
+                <dd>Ücretsiz, kayıt gerekmez. Açık kaynak, MIT lisansı.</dd>
+            </dl>
+
+            <h2>Ne zaman işe yarar?</h2>
+            <ul>
+                <li><a href="/tr/sifre-paylasma/">Kullanıcı adı ve şifre göndermek</a>: müşteriye ya da iş arkadaşına.</li>
+                <li>Misafirlere Wi-Fi şifresini vermek.</li>
+                <li>API anahtarı, token ya da veritabanı erişim bilgisi göndermek.</li>
+                <li>İki adımlı doğrulamanın yedek kodlarını iletmek.</li>
+                <li><a href="/tr/dosya-gonder/">Kimlik fotoğrafı ya da sözleşme göndermek</a>, sohbet geçmişinde kalmasın diye.</li>
+            </ul>
+
+            <h2>WhatsApp’taki kaybolan mesajlardan farkı ne?</h2>
+            <p>
+                Kaybolan mesajlar okununca değil, süre dolunca silinir: 24 saat, 7 ya da 90 gün sonra. O zamana kadar
+                sohbette durur; iletilebilir, kopyalanabilir. WhatsApp’ın “tek seferlik görüntüleme” özelliği ise yalnızca
+                fotoğraf, video ve sesli mesajlarda var, metinde yok. Tek kullanımlık linkte sohbette sadece link kalır,
+                not da okunur okunmaz sunucudan silinir.
+            </p>
+
+            <h2>Sık sorulan sorular</h2>
+            {faqItems.map((item) => (
+                <div class="feature-card" style="margin-bottom:12px">
+                    <div class="feature-card-header"><h3>{item.question}</h3></div>
+                    <p>{item.answer}</p>
+                </div>
+            ))}
+
+            <h2>İlgili sayfalar</h2>
+            <nav class="seo-nav">
+                <a href="/tr/sifre-paylasma/">Şifre nasıl güvenle paylaşılır</a>
+                <a href="/tr/dosya-gonder/">Link ile dosya gönderme</a>
+            </nav>
+        </section>
+    </div>
+</BaseLayout>

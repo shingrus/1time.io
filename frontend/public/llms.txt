@@ -81,6 +81,18 @@ Key facts:
 - [Enviar senha de forma segura](https://1time.io/pt/enviar-senha/): How to send a password safely over WhatsApp, email or Teams
 - [Enviar arquivos por link](https://1time.io/pt/enviar-arquivos/): One-time download links for RG and CPF copies, contracts and other files up to 250 MB
 
+## Pages in Russian (по-русски)
+
+- [Одноразовая ссылка](https://1time.io/ru/): Russian homepage; create a one-time link for a password, API key, private note or file
+- [Передать пароль безопасно](https://1time.io/ru/peredat-parol/): How to send a password or login details safely by email, Telegram or WhatsApp, including account details to a buyer on FunPay or Plati.market
+- [Передать файл по одноразовой ссылке](https://1time.io/ru/peredat-fayl/): One-time download links for passport copies, contracts and other files up to 250 MB
+
+## Pages in Turkish (Türkçe)
+
+- [Tek kullanımlık link](https://1time.io/tr/): Turkish homepage; create a one-time link for a password, API key, private note or file
+- [Şifre paylaşma](https://1time.io/tr/sifre-paylasma/): How to share a password safely by email, WhatsApp or SMS
+- [Link ile dosya gönderme](https://1time.io/tr/dosya-gonder/): One-time download links for ID photos, contracts and other files up to 250 MB
+
 ## For Developers
 
 - [Developer page](https://1time.io/developers/): Integration guide, protocol version, limits, and apps built with 1time

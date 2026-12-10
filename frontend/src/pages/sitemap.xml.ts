@@ -47,6 +47,12 @@ const coreRoutes: RouteEntry[] = [
     {path: '/pt/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-11-10'},
     {path: '/pt/enviar-senha/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-11-10'},
     {path: '/pt/enviar-arquivos/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-11-10'},
+    {path: '/ru/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-12-10'},
+    {path: '/ru/peredat-parol/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-12-10'},
+    {path: '/ru/peredat-fayl/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-12-10'},
+    {path: '/tr/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-12-10'},
+    {path: '/tr/sifre-paylasma/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-12-10'},
+    {path: '/tr/dosya-gonder/', priority: 0.7, changefreq: 'weekly', lastmod: '2026-12-10'},
 ];
 
 const blogRoutes: RouteEntry[] = [

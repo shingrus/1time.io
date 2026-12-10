@@ -25,7 +25,7 @@ const faqItems = [
     },
     {
         question: 'Der Empfänger sagt, der Link funktioniere nicht mehr. Warum?',
-        answer: 'Prüfen Sie die Gültigkeitsdauer, den vollständigen Link und gegebenenfalls die Passphrase. Der Link kann auch bereits verbraucht sein. Ein fehlgeschlagener Aufruf allein beweist keinen fremden Zugriff. Bei sensiblen Dateien legen Sie am besten eine Passphrase fest und nennen sie über einen anderen Kanal.',
+        answer: 'Meist wurde die Datei schon heruntergeladen oder der Link ist abgelaufen. Prüfen Sie auch, ob der Link vollständig kopiert wurde und die Passphrase stimmt. Ein fehlgeschlagener Aufruf allein beweist keinen fremden Zugriff. Bei sensiblen Dateien legen Sie am besten eine Passphrase fest und nennen sie über einen anderen Kanal.',
     },
 ];
 
@@ -94,13 +94,13 @@ const jsonLd = [
                 <dt>Downloads</dt>
                 <dd>Standardmäßig einer. Sie können 2, 3, 5 oder 10 erlauben, wenn mehrere Personen die Datei brauchen.</dd>
                 <dt>Link öffnen</dt>
-                <dd>Das Öffnen des Links zeigt eine Bestätigungsseite. Die Datei wird erst beim Download verbraucht.</dd>
+                <dd>Der Empfänger sieht zuerst eine Bestätigungsseite. Verbraucht wird der Link erst, wenn der Download startet.</dd>
                 <dt>Gültigkeit</dt>
                 <dd>Von 1 Stunde bis 30 Tage. Danach wird die Datei gelöscht, auch wenn sie nicht heruntergeladen wurde.</dd>
                 <dt>Was der Server sieht</dt>
                 <dd>Nur verschlüsselte Daten: weder den Inhalt noch den Namen oder den Typ der Datei.</dd>
                 <dt>Maximale Größe</dt>
-                <dd>{maxMb} MB pro Datei.</dd>
+                <dd>{maxMb} MB insgesamt, auch bei mehreren Dateien.</dd>
             </dl>
 
             <h2>Personalausweis-Kopie sicher versenden</h2>

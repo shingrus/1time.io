@@ -25,7 +25,7 @@ const faqItems = [
     },
     {
         question: 'Le destinataire dit que le lien ne fonctionne plus. Pourquoi ?',
-        answer: 'Le fichier a déjà été téléchargé le nombre de fois autorisé, ou le délai de validité est écoulé. Si ni l’un ni l’autre ne devrait être le cas, quelqu’un d’autre a pu le télécharger. Pour limiter ce risque, ajoutez une phrase secrète et transmettez-la par un autre canal.',
+        answer: 'Le plus souvent, le fichier a déjà été téléchargé le nombre de fois autorisé ou le délai de validité est écoulé. Vérifiez aussi que le lien a été copié en entier et que la phrase secrète est la bonne. Pour un document sensible, protégez le lien par une phrase secrète et donnez-la par un autre canal.',
     },
 ];
 
@@ -94,13 +94,13 @@ const jsonLd = [
                 <dt>Téléchargements</dt>
                 <dd>Un par défaut. Vous pouvez en autoriser 2, 3, 5 ou 10 si plusieurs personnes ont besoin du fichier.</dd>
                 <dt>Ouverture du lien</dt>
-                <dd>Ouvrir le lien affiche une page de confirmation. Le fichier n’est consommé qu’au moment du téléchargement.</dd>
+                <dd>Le destinataire voit d’abord une page de confirmation. Le lien n’est consommé qu’au lancement du téléchargement.</dd>
                 <dt>Durée de validité</dt>
                 <dd>De 1 heure à 30 jours. Passé ce délai, le fichier est supprimé, même s’il n’a pas été téléchargé.</dd>
                 <dt>Ce que voit le serveur</dt>
                 <dd>Uniquement des données chiffrées : ni le contenu, ni le nom, ni le type du fichier.</dd>
                 <dt>Taille maximale</dt>
-                <dd>{maxMb} Mo par fichier.</dd>
+                <dd>{maxMb} Mo au total, plusieurs fichiers compris.</dd>
             </dl>
 
             <h2>Envoyer une copie de sa carte d’identité</h2>

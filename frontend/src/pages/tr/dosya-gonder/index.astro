@@ -1,0 +1,153 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import FileShareForm from '../../../components/FileShareForm.astro';
+import InlineCss from '../../../components/InlineCss.astro';
+import {absoluteUrl, siteHost} from '../../../lib/siteConfig.js';
+import {Constants} from '../../../lib/util.js';
+import {pageAlternates} from '../../../lib/i18n.js';
+
+const title = 'Link ile dosya gönderme: tek kullanımlık indirme linki';
+const description = 'Kimlik fotoğrafı, sözleşme ya da 250 MB’a kadar her dosyayı tek kullanımlık linkle gönderin. Tarayıcıda şifrelenir, indirilince silinir. Kayıt gerekmez.';
+const maxMb = Math.round(Constants.maxFileSizeBytes / (1024 * 1024));
+
+const faqItems = [
+    {
+        question: 'Kimlik fotoğrafını e-postayla göndermek riskli mi?',
+        answer: 'Ek, iki posta kutusunda ve yedeklerde bazen yıllarca kalır ve kolayca başkasına iletilebilir. Sonradan e-postaya başka biri erişirse belge onun eline geçer. Tek kullanımlık linkte dosya e-postanın içinde değildir; sunucudaki kopya da indirilince silinir.',
+    },
+    {
+        question: 'Dosyalarımı siz görebilir misiniz?',
+        answer: 'Hayır. Dosya, adı ve türüyle birlikte yüklenmeden önce tarayıcınızda şifrelenir (AES-256-GCM). Anahtar linkte # işaretinden sonra durur ve sunucuya gitmez; bizde yalnızca şifreli veri var.',
+    },
+    {
+        question: 'Hangi dosyaları gönderebilirim?',
+        answer: `Her türlü dosyayı, toplam ${maxMb} MB’a kadar: PDF, belge taramaları ve fotoğrafları, sözleşmeler, bordrolar, ZIP arşivleri.`,
+    },
+    {
+        question: 'Alıcı linkin çalışmadığını söylüyor. Neden?',
+        answer: 'Büyük ihtimalle dosya zaten indirildi ya da süresi doldu. Linkin eksiksiz kopyalandığını ve parolanın doğru olduğunu kontrol edin. Tek bir başarısız deneme dosyanın ele geçirildiği anlamına gelmez. Önemli belgelerde linki parolayla koruyup parolayı ayrıca iletin.',
+    },
+];
+
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'WebApplication',
+        name: 'Link ile dosya gönderme',
+        url: absoluteUrl('/tr/dosya-gonder/'),
+        inLanguage: 'tr',
+        description,
+        applicationCategory: 'SecurityApplication',
+        operatingSystem: 'Any',
+        offers: {'@type': 'Offer', price: '0', priceCurrency: 'TRY'},
+        dateModified: '2026-12-10',
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+            {'@type': 'ListItem', position: 1, name: 'Ana sayfa', item: absoluteUrl('/tr/')},
+            {'@type': 'ListItem', position: 2, name: 'Link ile dosya gönderme', item: absoluteUrl('/tr/dosya-gonder/')},
+        ],
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        inLanguage: 'tr',
+        mainEntity: faqItems.map((item) => ({
+            '@type': 'Question',
+            name: item.question,
+            acceptedAnswer: {'@type': 'Answer', text: item.answer},
+        })),
+    },
+];
+---
+<BaseLayout
+    title={title}
+    description={description}
+    canonical="/tr/dosya-gonder/"
+    lang="tr"
+    alternates={pageAlternates.file}
+    ogImageAlt="Belgeyi tek kullanımlık indirme linkiyle güvenle gönderme"
+>
+    <InlineCss slot="head" name="home" />
+    <InlineCss slot="head" name="file-sharing" />
+    <script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} is:inline></script>
+
+    <div class="share-flow-page">
+        <nav class="share-mode-nav" aria-label="Ne göndermek istiyorsunuz?">
+            <a href="/tr/sifre-paylasma/" class="share-mode-link">Metin veya şifre</a>
+            <a href="/tr/dosya-gonder/" class="share-mode-link share-mode-link-active">Dosya</a>
+        </nav>
+
+        <FileShareForm lang="tr" />
+
+        <section class="seo-section">
+            <p>
+                Dosyanızı seçin ve alıcıya tek kullanımlık bir indirme linki gönderin. Dosya yüklenmeden önce
+                tarayıcınızda şifrelenir; indirildikten sonra sunucudan silinir ve link artık çalışmaz. Ücretsiz, kayıt
+                gerekmez. İndirdiği kopyayı alıcı elbette saklayabilir.
+            </p>
+
+            <h2>Nasıl çalışır?</h2>
+            <dl class="glossary">
+                <dt>İndirme sayısı</dt>
+                <dd>Varsayılan olarak tek. Dosya birkaç kişiye gidecekse 2, 3, 5 ya da 10 indirmeye izin verin.</dd>
+                <dt>Linki açmak</dt>
+                <dd>Alıcı önce bir onay sayfası görür. Link, ancak indirme başladığında kullanılmış sayılır.</dd>
+                <dt>Geçerlilik süresi</dt>
+                <dd>1 saatten 30 güne kadar. Süre dolunca dosya, indirilmemiş olsa bile silinir.</dd>
+                <dt>Sunucu ne görür?</dt>
+                <dd>Yalnızca şifreli veri: ne içeriği, ne dosya adını, ne de türünü.</dd>
+                <dt>Boyut</dt>
+                <dd>Toplam {maxMb} MB’a kadar, birden fazla dosya dahil.</dd>
+            </dl>
+
+            <h2>Kimlik fotoğrafı göndermek tehlikeli mi?</h2>
+            <p>
+                Ev sahibi, otel ya da işveren kimliğinizin fotoğrafını mı istiyor? E-posta eki olarak gönderirseniz
+                posta kutularında kalır; WhatsApp’tan atarsanız sohbet geçmişinde ve yedeklerde durur. Riski azaltmak
+                için:
+            </p>
+            <ol>
+                <li>Yalnızca istenen yüzü ya da sayfayı gönderin.</li>
+                <li>Kime ve ne zaman gönderdiğinizi yazan bir filigran ekleyin; örneğin “Kira başvurusu için, 12.12.2026”.</li>
+                <li>Dosyayı buraya yükleyin, linki oluşturun ve e-postayla ya da mesajla gönderin.</li>
+            </ol>
+            <p>
+                Link, belgenin sohbet geçmişinde kalmasını önler; ama alıcı indirdikten sonra dosyayla ne yapar, onu
+                kontrol edemez. Kimlik bilgilerinizi yalnızca gerçekten ihtiyacı olanlara gönderin.
+            </p>
+
+            <h2>E-posta eki yerine link</h2>
+            <p>
+                Sözleşmeyi, bordroyu ya da PDF’i eklemek yerine e-postaya indirme linkini yapıştırın; Outlook, Gmail ya
+                da başka bir program fark etmez. Böylece belge ne posta kutularında ne de yedeklerde kalır. Ama link
+                yanlış adrese karşı korumaz: e-posta başka birine giderse dosyayı o indirebilir. Önemli belgelerde linki
+                parolayla koruyun ve parolayı telefonda söyleyin.
+            </p>
+
+            <h2>WeTransfer alternatifi mi?</h2>
+            <p>
+                Tam olarak değil. Birkaç GB’lık video ya da arşivler için uygun değil: sınır {maxMb} MB. {siteHost} başka
+                bir iş için: gizli bir belgeyi belirli bir kişiye iletmek. Link tek kullanımlık, dosya tarayıcıda
+                şifreleniyor, kayıt gerekmiyor ve indirilince kopya sunucudan siliniyor. Bulut depolama da değil:
+                indirilmeyen dosya, süre dolunca (1 saat ile 30 gün arası) silinir.
+            </p>
+
+            <h2>Sık sorulan sorular</h2>
+            {faqItems.map((item) => (
+                <div class="feature-card" style="margin-bottom:12px">
+                    <div class="feature-card-header"><h3>{item.question}</h3></div>
+                    <p>{item.answer}</p>
+                </div>
+            ))}
+
+            <h2>İlgili sayfalar</h2>
+            <nav class="seo-nav">
+                <a href="/tr/">Tek kullanımlık link oluşturun</a>
+                <a href="/tr/sifre-paylasma/">Şifre nasıl güvenle paylaşılır</a>
+            </nav>
+        </section>
+    </div>
+</BaseLayout>
