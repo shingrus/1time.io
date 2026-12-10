@@ -29,7 +29,7 @@ const faqItems = [
     },
     {
         question: '¿Y si abre el enlace otra persona?',
-        answer: 'Por defecto el enlace funciona una vez. Si el destinatario te dice que ya no abre, alguien llegó antes y lo sabrás enseguida. Para evitarlo, añade una frase de acceso al crear el enlace y compártela por otro canal, por ejemplo por teléfono.',
+        answer: 'Hasta que se descargue, quien tenga el enlace puede usarlo. Para evitarlo, añade una frase de acceso al crear el enlace y compártela por otro canal, por ejemplo por teléfono. Si el destinatario te dice que no le abre, lo normal es que ya se haya descargado o haya caducado; comprueba también que copió el enlace entero.',
     },
     {
         question: '¿Puedo enviar el mismo archivo a varias personas?',
@@ -134,14 +134,14 @@ const jsonLd = [
                 No necesitas instalar nada ni saber de cifrado. Al elegir el archivo, tu navegador lo empaqueta
                 junto con su nombre y su tipo, lo cifra con AES-256-GCM y sube solo el resultado cifrado. La clave
                 para descifrarlo va en el enlace, después del símbolo #, y nunca se envía al servidor. Cuando el
-                destinatario abre el enlace, su navegador descarga el archivo cifrado y lo descifra en su
-                dispositivo.
+                destinatario abre el enlace y pulsa para descargar, su navegador descarga el archivo cifrado y lo
+                descifra en su dispositivo.
             </p>
 
             <h2>Datos clave</h2>
             <dl class="glossary">
                 <dt>Tamaño máximo</dt>
-                <dd>{maxMb} MB por archivo.</dd>
+                <dd>{maxMb} MB en total, también con varios archivos.</dd>
                 <dt>Descargas</dt>
                 <dd>Una por defecto. Puedes permitir 2, 3, 5 o 10.</dd>
                 <dt>Caducidad</dt>

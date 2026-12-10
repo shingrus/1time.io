@@ -13,8 +13,8 @@ const faqItems = [
     {question: '¿Es seguro enviar contraseñas por WhatsApp?', answer: 'No del todo. WhatsApp cifra los mensajes por el camino, pero la contraseña se queda escrita en los dos teléfonos, en las copias de seguridad y en cualquier chat al que se reenvíe. Envía por WhatsApp un enlace de un solo uso: cuando el destinatario lo abre, deja de funcionar.'},
     {question: '¿Qué web puedo usar para enviar contraseñas?', answer: 'Un servicio de enlaces de un solo uso que cifre en el navegador. 1time.io es gratuito, de código abierto y no pide registro: cifra la contraseña en tu dispositivo con AES-256-GCM antes de enviarla, y el servidor nunca recibe la clave.'},
     {question: '¿Puede 1time.io ver mi contraseña?', answer: 'No. La clave para descifrarla va en el fragmento del enlace, la parte que sigue al símbolo #, y los navegadores no la envían al servidor. 1time.io solo guarda datos cifrados que no puede leer.'},
-    {question: '¿Qué pasa cuando el destinatario abre el enlace?', answer: 'La contraseña se descifra en su navegador y la copia cifrada se borra del servidor. El enlace deja de funcionar para siempre, también para quien lo envió. Lo que el destinatario copie o guarde queda en sus manos, así que, si es una contraseña temporal, pídele que la cambie.'},
-    {question: '¿Puedo enviar la misma contraseña a varias personas?', answer: 'Sí: al crear el enlace puedes permitir 2, 3, 5 o 10 aperturas. Aun así, es mejor crear un enlace por persona. Si a alguien no le abre, sabrás que otra persona lo abrió antes.'},
+    {question: '¿Qué pasa cuando el destinatario abre el enlace?', answer: 'Primero ve una página que le pide confirmar; abrirla no gasta el enlace. Cuando pulsa para ver la contraseña, esta se descifra en su navegador y la copia cifrada se borra del servidor. El enlace deja de funcionar para siempre, también para quien lo envió. Lo que el destinatario copie o guarde queda en sus manos, así que, si es una contraseña temporal, pídele que la cambie.'},
+    {question: '¿Puedo enviar la misma contraseña a varias personas?', answer: 'Sí: al crear el enlace puedes permitir 2, 3, 5 o 10 aperturas. Aun así, es mejor crear un enlace por persona: así sabes mejor quién lo ha leído.'},
 ];
 
 const jsonLd = [
@@ -97,7 +97,7 @@ const jsonLd = [
                 <li>Pega la contraseña en el cuadro de arriba y pulsa «Crear enlace».</li>
                 <li>Copia el enlace, o compártelo directamente desde el teléfono.</li>
                 <li>Pégalo en el chat. No hace falta escribir para qué cuenta es.</li>
-                <li>Cuando el destinatario lo abra, el enlace dejará de funcionar. Si te dice que no le abre, alguien lo abrió antes: cambia la contraseña.</li>
+                <li>Cuando el destinatario lea la contraseña, el enlace dejará de funcionar. Si te dice que no le abre, lo normal es que ya se haya usado o haya caducado; comprueba también que lo copió entero y que la frase de acceso es correcta.</li>
             </ol>
 
             <h2>Cómo enviar una contraseña por correo electrónico</h2>

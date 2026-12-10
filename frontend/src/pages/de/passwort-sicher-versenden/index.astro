@@ -12,7 +12,7 @@ const faqItems = [
     {question: 'Kann man ein Passwort per E-Mail verschicken?', answer: 'Besser nicht im Text der Mail: Es könnte in beiden Postfächern und deren Backups bleiben. Schicken Sie stattdessen einen Einmal-Link. Nachdem das Passwort gelesen wurde, führt der Link zu nichts mehr.'},
     {question: 'Wie verschicke ich ein verschlüsseltes Passwort?', answer: 'Fügen Sie es oben auf dieser Seite in das Feld ein: Es wird in Ihrem Browser mit AES-256-GCM verschlüsselt, bevor es gesendet wird. Sie müssen nichts installieren, und der Empfänger braucht nur den Link.'},
     {question: 'Kann 1time.io mein Passwort sehen?', answer: 'Nein. Der Schlüssel zum Entschlüsseln steckt im Link, hinter dem Zeichen #, einem Teil, den Browser nie an den Server senden. 1time.io speichert nur verschlüsselte Daten, die es nicht lesen kann.'},
-    {question: 'Der Empfänger sagt, der Link funktioniere nicht mehr. Was ist passiert?', answer: 'Prüfen Sie die Gültigkeitsdauer, den vollständigen Link und gegebenenfalls die Passphrase. Der Link kann auch bereits verbraucht sein. Ein fehlgeschlagener Aufruf allein beweist keinen fremden Zugriff. Gibt es einen konkreten Anlass zu der Annahme, dass das Passwort in falsche Hände geraten ist, ändern Sie es und senden Sie ein neues.'},
+    {question: 'Der Empfänger sagt, der Link funktioniere nicht mehr. Was ist passiert?', answer: 'Meist wurde das Passwort schon gelesen oder der Link ist abgelaufen. Prüfen Sie auch, ob der Link vollständig kopiert wurde und die Passphrase stimmt. Ein fehlgeschlagener Aufruf allein beweist keinen fremden Zugriff. Gibt es einen konkreten Anlass zu der Annahme, dass das Passwort in falsche Hände geraten ist, ändern Sie es und senden Sie ein neues.'},
     {question: 'Kann ich dasselbe Passwort an mehrere Personen schicken?', answer: 'Ja: Beim Erstellen des Links können Sie 2, 3, 5 oder 10 Aufrufe erlauben. Ein Link pro Person lässt sich aber leichter nachvollziehen, da jeder nur einmal funktioniert.'},
 ];
 
@@ -72,8 +72,8 @@ const jsonLd = [
         <section class="seo-section">
             <h1>So können Sie ein Passwort sicher versenden</h1>
             <p>
-                Wer ein Passwort sicher teilen will, ohne dass es im Verlauf zurückbleibt, schreibt das Passwort
-                nicht selbst in die Nachricht, sondern schickt einen Einmal-Link. Der Empfänger liest es einmal,
+                Schreiben Sie das Passwort nicht in die Nachricht, sondern schicken Sie einen Einmal-Link. So bleibt
+                es nicht im Verlauf zurück. Der Empfänger liest es einmal,
                 danach wird die Kopie auf dem Server gelöscht. In Ihren Mails, SMS oder in Teams bleibt nur ein Link
                 zurück, der nicht mehr funktioniert.
             </p>

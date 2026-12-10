@@ -25,7 +25,7 @@ const faqItems = [
     },
     {
         question: 'O destinatário disse que o link não funciona mais. Por quê?',
-        answer: 'Confira o prazo de validade, o link completo e, se houver, a frase secreta. O limite de downloads também pode ter sido atingido. Uma falha ao abrir o link, sozinha, não comprova acesso por outra pessoa. Em arquivos sensíveis, adicione uma frase secreta e passe-a por outro canal.',
+        answer: 'Na maioria das vezes, o arquivo já foi baixado ou o link expirou. Confira também se o link foi copiado inteiro e se a frase secreta está certa. Uma falha ao abrir o link, sozinha, não comprova acesso por outra pessoa. Em arquivos sensíveis, adicione uma frase secreta e passe-a por outro canal.',
     },
 ];
 
@@ -94,13 +94,13 @@ const jsonLd = [
                 <dt>Downloads</dt>
                 <dd>Um por padrão. Você pode permitir 2, 3, 5 ou 10 se mais de uma pessoa precisar do arquivo.</dd>
                 <dt>Abrir o link</dt>
-                <dd>Abrir o link mostra uma página de confirmação. O arquivo só é consumido no momento do download.</dd>
+                <dd>Quem recebe vê primeiro uma página de confirmação. O link só é consumido quando o download começa.</dd>
                 <dt>Prazo de validade</dt>
                 <dd>De 1 hora a 30 dias. Passado o prazo, o arquivo é apagado, mesmo que não tenha sido baixado.</dd>
                 <dt>O que o servidor vê</dt>
                 <dd>Apenas dados criptografados: nem o conteúdo, nem o nome, nem o tipo do arquivo.</dd>
                 <dt>Tamanho máximo</dt>
-                <dd>{maxMb} MB por arquivo.</dd>
+                <dd>{maxMb} MB no total, também com vários arquivos.</dd>
             </dl>
 
             <h2>Enviar cópia de RG e CPF</h2>

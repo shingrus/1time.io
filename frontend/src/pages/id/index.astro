@@ -11,7 +11,7 @@ const description = 'Buat link sekali pakai gratis untuk kirim password, API key
 const faqItems = [
     {question: 'Apakah 1time.io aman?', answer: 'Isinya dienkripsi di browser kamu dengan AES-256-GCM sebelum dikirim, dan kunci untuk membukanya tidak pernah sampai ke server. Jadi 1time.io maupun orang yang punya akses ke server tidak bisa membaca apa yang kamu kirim. Kodenya open source (lisensi MIT), sehingga siapa pun bisa memeriksanya.'},
     {question: 'Perlu daftar akun atau install aplikasi?', answer: 'Tidak perlu. 1time.io bisa dipakai di browser apa saja, termasuk di HP, tanpa daftar dan tanpa install aplikasi. Penerima juga tidak perlu akun.'},
-    {question: 'Boleh kirim linknya lewat WhatsApp atau email?', answer: 'Boleh. Yang terkirim hanya linknya, bukan password-nya. Setelah isinya dibaca, di chat hanya tersisa link yang tidak bisa digunakan lagi. Selama belum dibaca, siapa pun yang memegang link bisa membukanya. Untuk perlindungan tambahan, tambahkan kode akses dan beri tahu lewat jalur lain.'},
+    {question: 'Boleh kirim linknya lewat WhatsApp atau email?', answer: 'Boleh. Yang terkirim hanya linknya, bukan password-nya. Setelah isinya dibaca, di chat hanya tersisa link yang tidak bisa digunakan lagi. Selama belum dibaca, siapa pun yang memegang link bisa membukanya. Kalau khawatir salah kirim, kunci dengan kode akses dan beri tahu kodenya lewat jalur lain.'},
     {question: 'Apa bedanya dengan situs pesan rahasia seperti Secreto?', answer: 'Situs seperti Secreto dipakai untuk menerima pesan anonim dari orang lain. 1time.io dipakai untuk mengirim informasi rahasia ke orang tertentu: isinya dienkripsi dan hanya bisa dibaca sekali secara default.'},
 ];
 
@@ -71,11 +71,11 @@ const jsonLd = [
 
             <h2>Cara kerja link sekali pakai di 1time.io</h2>
             <ul>
-                <li><strong>Membuka link saja tidak mengurangi jumlah akses.</strong> Isinya baru dibuka setelah penerima menekan tombol untuk menampilkan atau mengunduh. Jadi pratinjau link di aplikasi chat tidak memakai link tersebut.</li>
+                <li><strong>Membuka link belum berarti membaca isinya.</strong> Isinya baru terbuka setelah penerima menekan tombol tampilkan atau unduh. Jadi pratinjau link di WhatsApp atau Telegram tidak menghabiskan link-nya.</li>
                 <li><strong>Setelah dibaca, salinan di server dihapus.</strong> Link tidak bisa digunakan lagi. Namun, apa yang sudah disalin, disimpan, atau di-screenshot penerima tidak ikut terhapus.</li>
                 <li><strong>Kalau tidak dibuka, isinya kedaluwarsa.</strong> Data dihapus setelah masa berlaku yang kamu pilih, dari 1 jam sampai 30 hari.</li>
-                <li><strong>Sekali dibuka secara default.</strong> Kalau beberapa orang butuh isi yang sama, kamu bisa mengizinkan 2, 3, 5, atau 10 kali akses.</li>
-                <li><strong>Link yang tidak bisa dibuka berarti sudah dipakai atau kedaluwarsa.</strong> Kalau penerima belum membukanya dan masa berlakunya belum habis, mungkin ada orang lain yang membukanya. Untuk berjaga-jaga, ganti password-nya.</li>
+                <li><strong>Default-nya hanya bisa dibuka sekali.</strong> Kalau beberapa orang butuh isi yang sama, izinkan 2, 3, 5, atau 10 kali buka.</li>
+                <li><strong>Link tidak bisa dibuka?</strong> Biasanya karena sudah dibuka atau sudah kedaluwarsa. Cek juga apakah link tersalin utuh dan kode aksesnya benar. Itu saja belum berarti bocor, tapi kalau ada alasan untuk curiga, ganti password-nya.</li>
             </ul>
 
             <h2>Cara membuat link sekali pakai</h2>
@@ -86,7 +86,7 @@ const jsonLd = [
                 <li>Klik "Buat link", lalu kirim lewat WhatsApp, Telegram, email, Teams, atau Slack.</li>
             </ol>
 
-            <h2>Fakta singkat</h2>
+            <h2>Singkatnya</h2>
             <dl class="glossary">
                 <dt>Enkripsi</dt>
                 <dd>AES-256-GCM di browser kamu, dengan kunci yang diturunkan lewat HKDF-SHA256.</dd>

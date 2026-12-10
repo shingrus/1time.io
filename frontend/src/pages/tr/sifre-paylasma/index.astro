@@ -1,0 +1,164 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import InlineCss from '../../../components/InlineCss.astro';
+import NewMessageForm from '../../../components/NewMessageForm.astro';
+import {absoluteUrl, siteHost} from '../../../lib/siteConfig.js';
+import {pageAlternates} from '../../../lib/i18n.js';
+
+const title = 'Şifre paylaşma: okunduktan sonra silinen tek kullanımlık link';
+const description = 'Şifreyi WhatsApp, e-posta ya da SMS ile tek kullanımlık linkle paylaşın. Tarayıcıda şifrelenir, okunduktan sonra silinir. Kayıt gerekmez.';
+
+const faqItems = [
+    {question: 'Şifreyi e-postayla göndermek güvenli mi?', answer: 'Şifreyi e-postanın içine yazmayın: e-posta iki posta kutusunda ve yedeklerde kalır. Onun yerine tek kullanımlık link gönderin. Şifre okununca link çalışmaz olur ve e-postada işe yaramayan bir link kalır.'},
+    {question: 'Şifreyi şifreli olarak nasıl gönderirim?', answer: 'Sayfanın üstündeki alana yapıştırın. Gönderilmeden önce doğrudan tarayıcınızda şifrelenir (AES-256-GCM). Hiçbir şey kurmanız gerekmez; alıcıya link yeter.'},
+    {question: 'Şifremi siz görebilir misiniz?', answer: 'Hayır. Çözme anahtarı linkte # işaretinden sonra durur ve tarayıcı bu kısmı sunucuya göndermez. Bizde yalnızca okuyamadığımız şifreli veri var.'},
+    {question: 'Alıcı linkin çalışmadığını söylüyor. Ne oldu?', answer: 'Büyük ihtimalle link zaten açıldı ya da süresi doldu. Linkin eksiksiz kopyalandığını ve parolanın doğru olduğunu kontrol edin. Tek bir başarısız deneme şifrenin çalındığı anlamına gelmez. Ama şüphelenmek için somut bir nedeniniz varsa şifreyi değiştirip yenisini gönderin.'},
+    {question: 'Aynı şifreyi birkaç kişiye gönderebilir miyim?', answer: 'Evet, link oluştururken 2, 3, 5 ya da 10 görüntülemeye izin verin. Yine de herkese ayrı link göndermek daha pratik: kimin okuduğunu daha kolay takip edersiniz.'},
+];
+
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'WebApplication',
+        name: 'Şifre paylaşma',
+        url: absoluteUrl('/tr/sifre-paylasma/'),
+        inLanguage: 'tr',
+        description,
+        applicationCategory: 'SecurityApplication',
+        operatingSystem: 'Any',
+        offers: {'@type': 'Offer', price: '0', priceCurrency: 'TRY'},
+        dateModified: '2026-12-10',
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+            {'@type': 'ListItem', position: 1, name: 'Ana sayfa', item: absoluteUrl('/tr/')},
+            {'@type': 'ListItem', position: 2, name: 'Şifre paylaşma', item: absoluteUrl('/tr/sifre-paylasma/')},
+        ],
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        inLanguage: 'tr',
+        mainEntity: faqItems.map((item) => ({
+            '@type': 'Question',
+            name: item.question,
+            acceptedAnswer: {'@type': 'Answer', text: item.answer},
+        })),
+    },
+];
+---
+<BaseLayout
+    title={title}
+    description={description}
+    canonical="/tr/sifre-paylasma/"
+    lang="tr"
+    alternates={pageAlternates.password}
+    ogImageAlt="Şifreyi tek kullanımlık linkle güvenle paylaşma"
+>
+    <InlineCss slot="head" name="home" />
+    <InlineCss slot="head" name="article" />
+    <script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} is:inline></script>
+
+    <div class="share-flow-page">
+        <nav class="share-mode-nav" aria-label="Ne göndermek istiyorsunuz?">
+            <a href="/tr/sifre-paylasma/" class="share-mode-link share-mode-link-active">Metin veya şifre</a>
+            <a href="/tr/dosya-gonder/" class="share-mode-link">Dosya</a>
+        </nav>
+
+        <NewMessageForm lang="tr" />
+
+        <section class="seo-section">
+            <h1>Şifre güvenli bir şekilde nasıl paylaşılır?</h1>
+            <p>
+                Şifreyi mesajın içine yazmayın, tek kullanımlık link gönderin. Alıcı linki bir kez açar, ardından şifre
+                sunucudan silinir. E-postanızda ya da sohbette yalnızca artık hiçbir şey açmayan bir link kalır.
+            </p>
+
+            <h2>Şifreyi e-postayla göndermek</h2>
+            <p>
+                E-posta; Gönderilenler klasörünüzde, alıcının gelen kutusunda, posta sunucularında ve yedeklerde bazen
+                yıllarca durur. Orada çalışan bir şifre kalmaması için:
+            </p>
+            <ul>
+                <li>E-postaya şifreyi değil, linki koyun.</li>
+                <li>Yetecek en kısa süreyi seçin; bir saat bile olur.</li>
+                <li>Konu satırına “şifre” yazmayın; dikkat çekmekten başka işe yaramaz.</li>
+                <li>E-posta yanlış kişiye gidebilecekse linki parolayla koruyun ve parolayı telefonda söyleyin.</li>
+            </ul>
+
+            <h2>Şifreyi WhatsApp ya da SMS ile göndermek</h2>
+            <p>
+                WhatsApp mesajları uçtan uca şifreler, ama şifre yine de iki telefonda, yedeklerde ve iletildiği her
+                sohbette kalır. SMS ise uçtan uca şifreli değildir ve operatörden geçer. İki durumda da link göndermek
+                daha iyi:
+            </p>
+            <ol>
+                <li>Şifreyi yukarıdaki alana yapıştırın ve “Link oluştur”a basın.</li>
+                <li>Linki kopyalayın ya da doğrudan telefondan paylaşın.</li>
+                <li>Yanına hangi hesabın şifresi olduğunu yazmayın.</li>
+            </ol>
+
+            <h2>Giriş bilgilerini müşteriye ya da tedarikçiye göndermek</h2>
+            <p>
+                Şirket dışından biri için bir gün geçerli, parolalı bir link oluşturun. Linki e-postayla, parolayı
+                telefonla ya da SMS’le gönderin: ikisi de tek başına işe yaramaz. Alıcıdan ilk girişte şifreyi
+                değiştirmesini isteyin.
+            </p>
+
+            <h2>Geçici şifre paylaşmak</h2>
+            <p>
+                Birinin kısa süreliğine erişime ihtiyacı varsa (bir teknisyen, stajyer ya da izindeki birinin yerine
+                bakan bir iş arkadaşı) ona özel bir şifre oluşturun, linkle gönderin ve iş bitince değiştirin.
+            </p>
+
+            <h2>Şifre gönderme yöntemleri karşılaştırması</h2>
+            <table class="comparison-table">
+                <thead>
+                    <tr><th>Yöntem</th><th>Kullanınca silinir mi?</th><th>Kopyalar nerede kalabilir?</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td><strong>Tek kullanımlık link ({siteHost})</strong></td><td><span class="check">✓</span> Okununca ya da süre dolunca</td><td>Yalnızca alıcının kendi kaydettiği. Sunucuya sadece şifreli veri gider.</td></tr>
+                    <tr><td><strong>Password Pusher</strong></td><td><span class="check">✓</span> Belirlenen görüntüleme sayısından ya da süreden sonra</td><td><a href="https://docs.pwpush.com/docs/security/">Belgelerine göre</a> sunucu içeriği açık hâliyle alır ve kendisi şifreler.</td></tr>
+                    <tr><td><strong>Şifre yöneticisinde ortak kasa</strong></td><td><span class="cross">✗</span> Siz silene kadar durur; zaten amacı bu</td><td>Ortak kasada. İki kişinin de hesabı olmalı.</td></tr>
+                    <tr><td><strong>WhatsApp ve diğer mesajlaşma uygulamaları</strong></td><td><span class="cross">✗</span> Yalnızca kaybolan mesajlar, o da süre dolunca</td><td>İki telefon, yedekler ve iletilen sohbetler.</td></tr>
+                    <tr><td><strong>E-posta</strong></td><td><span class="cross">✗</span></td><td>İki posta kutusu, posta sunucuları ve yedekleri.</td></tr>
+                    <tr><td><strong>SMS</strong></td><td><span class="cross">✗</span></td><td>İki telefon ve operatör.</td></tr>
+                </tbody>
+            </table>
+            <p>
+                Ekibin sürekli ortak erişime ihtiyacı varsa şifre yöneticisi kullanın. Tek kullanımlık link tek seferlik
+                gönderimler içindir; özellikle şifre yöneticisi olmayan kişilere.
+            </p>
+
+            <h2>İpuçları</h2>
+            <ul>
+                <li><strong>Linki ve parolayı farklı yollardan gönderin.</strong> Linki e-postayla, parolayı telefonla. Biri olmadan diğeri işe yaramaz.</li>
+                <li><strong>İş bitince şifreleri değiştirin.</strong> Tedarikçi işi teslim ettiğinde ya da bir iş arkadaşı ayrıldığında, bildiği şifreleri değiştirin.</li>
+                <li><strong>İki adımlı doğrulamayı açın.</strong> Böylece giriş için tek başına şifre yetmez.</li>
+            </ul>
+
+            <h2>Sık sorulan sorular</h2>
+            {faqItems.map((item) => (
+                <div class="feature-card" style="margin-bottom:12px">
+                    <div class="feature-card-header"><h3>{item.question}</h3></div>
+                    <p>{item.answer}</p>
+                </div>
+            ))}
+
+            <h2>İlgili sayfalar</h2>
+            <nav class="seo-nav">
+                <a href="/tr/">Tek kullanımlık link oluşturun</a>
+                <a href="/tr/dosya-gonder/">Link ile dosya gönderme</a>
+            </nav>
+        </section>
+    </div>
+</BaseLayout>
+
+<style>
+    .comparison-table {
+        display: block;
+        overflow-x: auto;
+    }
+</style>
