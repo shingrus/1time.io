@@ -1211,7 +1211,7 @@ test('send-file gives up on a chunk the server rejects', async () => {
     assert.match(stderr.getOutput(), /status 413/);
 });
 
-test('send-file tells the user to update a server that refuses short links, without retrying', async () => {
+test('send-file reports that the server refused the save, without retrying', async () => {
     const sourceDir = await mkdtemp(join(tmpdir(), '1time-cli-source-'));
     const sourcePath = join(sourceDir, 'large.bin');
     await writeFile(sourcePath, randomBytes(chunkBytes + 500));

@@ -101,7 +101,7 @@ test('createOneTimeLink encrypts under token plus passphrase and sends exactly t
     await assert.rejects(decryptShortSecretMessage(calls[0].body.secretMessage, token, ''));
 });
 
-test('createOneTimeLink says the clock is off and that an old server must be updated', async () => {
+test('createOneTimeLink says the clock is off and that the server refused the save', async () => {
     saveWith([], {status: 'clock', newId: '0'});
     await assert.rejects(createOneTimeLink('https://1time.io', 's', 3600), /device clock/);
     saveWith([], {status: 'error', newId: '0'});
