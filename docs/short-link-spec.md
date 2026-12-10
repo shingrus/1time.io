@@ -84,7 +84,7 @@ burn or expiry of the secret.
 
 On `exists` the website, the CLI and the extension do not retry on their own: they
 show "Try again", and the next attempt makes a fresh token. A sender whose first
-response was lost gets `exists` for its own save. On `clock` it tells the
+response was lost gets `exists` for its own save. On `clock` the client tells the
 user to check the device clock, as the request page does.
 
 A save without `id` takes the old path with a server-generated 22-character id.
