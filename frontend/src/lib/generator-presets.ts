@@ -345,10 +345,10 @@ export const PRESETS: Record<string, GeneratorPreset> = {
             {q: 'Can I use this for my work or corporate account?', a: 'Absolutely. This generator creates passwords meeting most corporate policies — mixed case, numbers, symbols, and 15 characters. The password is generated in your browser and never sent to any server, making it safe for sensitive corporate accounts.'},
         ],
         meta: {
-            title: '15-Character Password Generator — Free & Secure | 1time.io',
-            description: 'Generate a strong 15-character password in your browser. Choose which characters to allow, then copy it in one click. Meets NIST\'s 15-character minimum.',
-            ogTitle: '15-Character Password Generator — Free & Secure | 1time.io',
-            ogDescription: 'Generate a strong 15-character password in your browser. Meets NIST\'s 15-character minimum for passwords used on their own.',
+            title: '15-Character Password Generator & Examples | 1time.io',
+            description: 'Get a fresh 15-character password example in one click, made in your browser, not taken from a public list. Meets NIST\'s 15-character minimum.',
+            ogTitle: '15-Character Password Generator & Examples | 1time.io',
+            ogDescription: 'Get a fresh 15-character password example in one click, made in your browser, not taken from a public list. Meets NIST\'s 15-character minimum.',
             ogImageAlt: '15-Character Password Generator',
         },
         breadcrumb: [

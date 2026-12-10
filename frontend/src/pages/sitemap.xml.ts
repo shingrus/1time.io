@@ -18,7 +18,7 @@ const coreRoutes: RouteEntry[] = [
     {path: '/passphrase-generator/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-08-05'},
     {path: '/password-generator-12-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-03-22'},
     {path: '/password-generator-14-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-03-21'},
-    {path: '/password-generator-15-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-10-05'},
+    {path: '/password-generator-15-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-12-10'},
     {path: '/password-generator-16-characters/', priority: 0.7, changefreq: 'monthly', lastmod: '2026-09-26'},
     {path: '/wifi-password-generator/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-07-15'},
     {path: '/api-key-generator/', priority: 0.8, changefreq: 'weekly', lastmod: '2026-12-02'},
