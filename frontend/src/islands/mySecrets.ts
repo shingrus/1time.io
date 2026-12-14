@@ -146,28 +146,26 @@ if (listEl && emptyEl) {
         if (!requestsActive) showEmpty();
     };
 
-    if (import.meta.env.PUBLIC_SELF_HOSTED !== 'true') {
-        let syncRequests: (() => void) | undefined;
-        const showRequests = () => {
-            requestsActive = true;
+    let syncRequests: (() => void) | undefined;
+    const showRequests = () => {
+        requestsActive = true;
+        showSecretsHeading();
+        emptyEl.hidden = true;
+        if (createBtn) createBtn.hidden = false;
+        if (syncRequests) {
+            syncRequests();
+            return;
+        }
+        syncRequests = mountRequests(() => {
+            requestsActive = false;
             showSecretsHeading();
-            emptyEl.hidden = true;
-            if (createBtn) createBtn.hidden = false;
-            if (syncRequests) {
-                syncRequests();
-                return;
-            }
-            syncRequests = mountRequests(() => {
-                requestsActive = false;
-                showSecretsHeading();
-                if (!entries.length) showEmpty();
-            });
-        };
-        if (loadRequestEntries().length > 0) showRequests();
-        window.addEventListener('storage', (e) => {
-            if (e.key?.startsWith(REQUEST_KEY_PREFIX) && e.key !== REQUEST_KEY_PREFIX && e.newValue && e.oldValue === null) showRequests();
+            if (!entries.length) showEmpty();
         });
-    }
+    };
+    if (loadRequestEntries().length > 0) showRequests();
+    window.addEventListener('storage', (e) => {
+        if (e.key?.startsWith(REQUEST_KEY_PREFIX) && e.key !== REQUEST_KEY_PREFIX && e.newValue && e.oldValue === null) showRequests();
+    });
 
     if (!entries.length) {
         secretsGone();

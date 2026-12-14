@@ -6,7 +6,7 @@ import {watchRequests} from '../lib/requestWatch.js';
 import {loadStyles, showLinkReady} from './show-link-ready.ts';
 
 const beacon = (event: string) => {
-    fetch(`/pv?e=${event}`, {keepalive: true, credentials: 'omit'}).catch(() => {});
+    if (import.meta.env.PUBLIC_SELF_HOSTED !== 'true') fetch(`/pv?e=${event}`, {keepalive: true, credentials: 'omit'}).catch(() => {});
 };
 
 const MAX_ID_ATTEMPTS = 3;
