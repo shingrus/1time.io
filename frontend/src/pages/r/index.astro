@@ -36,6 +36,13 @@ const description = 'Someone asked you to send them a secret. It is encrypted in
                         rows="5"
                     ></textarea>
                 </div>
+                <p class="alert alert-warning share-note" style="margin-top:12px;text-wrap:balance">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color:inherit">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M12 7v6M12 16.5v.01"/>
+                    </svg>
+                    Only send it if you know who asked you for it.
+                </p>
                 <div class="share-options-controls">
                     <div class="share-submit">
                         <button class="btn btn-primary btn-lg" type="submit" data-send disabled>
@@ -45,7 +52,6 @@ const description = 'Someone asked you to send them a secret. It is encrypted in
                 </div>
             </div>
             <p class="form-help form-help-error share-form-error" data-send-error role="alert" hidden></p>
-            <p class="form-help share-note">Only send it if you know who asked you for it.</p>
         </div>
 
         <div class="confirm-gate" data-state="sent" hidden>
