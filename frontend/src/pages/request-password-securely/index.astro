@@ -4,8 +4,9 @@ import InlineCss from '../../components/InlineCss.astro';
 import ShareOptions from '../../components/ShareOptions.astro';
 import EncryptionNote from '../../components/EncryptionNote.astro';
 import LinkReadyTemplate from '../../components/LinkReadyTemplate.astro';
-import {absoluteUrl, siteHost} from '../../lib/siteConfig.js';
+import {absoluteUrl, isSelfHosted, siteHost} from '../../lib/siteConfig.js';
 
+const selfHosted = isSelfHosted();
 const title = `Request a Password Securely — No Signup | ${siteHost}`;
 const description = 'Request a password securely: send a one-time link, they type it in, and only you can open it, once. Encrypted in the browser. Free, no signup.';
 const requestMessage = 'Hi, could you send me the login through this secure link? Type it in and press Encrypt and send. It is encrypted in your browser, only I can open it, and it is deleted after I read it.';
@@ -59,7 +60,7 @@ const jsonLd = [
 >
     <InlineCss slot="head" name="home" />
     <InlineCss slot="head" name="article" />
-    <script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} is:inline></script>
+    {!selfHosted && <script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} is:inline></script>}
 
     <div class="share-flow-page">
         <nav class="share-mode-nav" aria-label="Choose sharing mode">
@@ -103,6 +104,7 @@ const jsonLd = [
             </p>
         </template>
 
+        {!selfHosted && (
         <section class="seo-section">
             <h1>Request a Password Securely</h1>
             <p>
@@ -177,6 +179,7 @@ const jsonLd = [
             </nav>
             <p>Updated <time datetime="2026-12-03">Dec 3, 2026</time></p>
         </section>
+        )}
     </div>
 
     <script>

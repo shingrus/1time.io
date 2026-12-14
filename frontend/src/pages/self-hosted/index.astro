@@ -6,7 +6,7 @@ import {absoluteUrl, siteHost} from '../../lib/siteConfig.js';
 // Full edition only: not on the allowlist in scripts/prune-selfhosted.mjs.
 const title = 'Self-Hosted One-Time Secret Sharing for Teams (Docker)';
 const description = 'Run your own one-time secret and file sharing server with Docker Compose. The server can\'t read what it stores. Open source (MIT), files up to 250 MB.';
-const lastUpdated = '2026-11-13';
+const lastUpdated = '2026-12-14';
 
 const faqItems = [
     {
@@ -91,7 +91,7 @@ const jsonLd = [
                 Run your own server for one-time links to passwords, API keys and files. It's one command
                 with Docker Compose, and the server still can't read anything your team sends through it.
             </p>
-            <div class="article-meta">Updated Nov 13, 2026 · 5 min read</div>
+            <div class="article-meta">Updated Dec 14, 2026 · 5 min read</div>
         </div>
 
         <div class="article-body">
@@ -208,6 +208,10 @@ docker compose up -d --pull always</code></pre>
                 You can add a passphrase to a link and send it some other way, for things that shouldn't open
                 from the link alone. There's a password generator that turns what it makes straight into a link,
                 and a My Secrets page where the sender can check whether a link has been opened yet.
+            </p>
+            <p>
+                You can also request a secret: send someone a link, they type the password into it, and only you
+                can open the answer, once.
             </p>
             <p>
                 The self-hosted build is only that. There's no blog, no marketing pages and no analytics.

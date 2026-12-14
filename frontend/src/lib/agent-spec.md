@@ -322,7 +322,7 @@ V6: creating a short link (text), fixed token and fixed IV 000102030405060708090
 
 ## 9. Request a secret (optional)
 
-The reverse flow: you create a link, someone else types a secret into it, and only you can read the answer, once. Text only. Hosted 1time.io has the `/r/` page; self-hosted builds ship the API but not the page.
+The reverse flow: you create a link, someone else types a secret into it, and only you can read the answer, once. Text only. 1time.io and self-hosted builds have the `/r/` page; self-hosted builds up to v1.5.0 do not.
 
 Two keys, both from the alphabet in section 1:
 

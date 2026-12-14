@@ -122,7 +122,7 @@ if (form) {
                         sentExpiry.hidden = false;
                     }
                     show('sent');
-                    fetch('/pv?e=request-answered', {keepalive: true, credentials: 'omit'}).catch(() => {});
+                    if (import.meta.env.PUBLIC_SELF_HOSTED !== 'true') fetch('/pv?e=request-answered', {keepalive: true, credentials: 'omit'}).catch(() => {});
                     return;
                 }
                 if (data.status === 'no message') {

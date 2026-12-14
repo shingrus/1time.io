@@ -56,7 +56,7 @@ Files go through the same steps. The browser encrypts the file together with its
 
 ## Self-hosting
 
-You can run your own instance for your team, on your own domain. The self-hosted build is only the tool itself, meaning text and file sharing, the password generator and My Secrets. There's no blog, no marketing pages and no analytics, and it doesn't load anything from other hosts. Links are built from whatever address people open it at, so there's no hostname to set.
+You can run your own instance for your team, on your own domain. The self-hosted build is only the tool itself, meaning text and file sharing, secret requests, the password generator and My Secrets. There's no blog, no marketing pages and no analytics, and it doesn't load anything from other hosts. Links are built from whatever address people open it at, so there's no hostname to set.
 
 ```bash
 curl -O https://raw.githubusercontent.com/shingrus/1time.io/master/docker-compose.yml

@@ -9,12 +9,14 @@ if (process.env.SELF_HOSTED !== 'true') {
 const BUILD_DIR = path.resolve(import.meta.dirname, '..', 'build');
 
 const KEEP = new Set([
-    // Pages: the two forms, the generator, the view pages and My Secrets.
+    // Pages: the forms, the generator, the view and answer pages and My Secrets.
     'index.html',
     'secure-file-sharing',
+    'request-password-securely',
     'password-generator',
     'v',
     'f',
+    'r',
     'my-secrets',
     '404.html',
     'robots.txt',
