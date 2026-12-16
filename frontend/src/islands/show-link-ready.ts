@@ -63,18 +63,10 @@ export async function showLinkReady(
         if (footerSeparator) footerSeparator.hidden = referenceWrap.hidden;
     };
 
-    const secretIdReady = (async () => {
-        try {
-            const {token, id} = parseSecretLink(link);
-            return id ?? (await deriveShortLink(token)).id;
-        } catch {
-            return '';
-        }
-    })();
-
     void (async () => {
         try {
-            const secretId = await secretIdReady;
+            const {token, id} = parseSecretLink(link);
+            const secretId = id ?? (await deriveShortLink(token)).id;
             if (!secretId) return;
             const {nameForId} = await import('../lib/secretName.js');
             const name = nameForId(secretId);
@@ -87,24 +79,6 @@ export async function showLinkReady(
         }
     })();
 
-    const teamsLink = clone.querySelector<HTMLAnchorElement>('[data-teams-link]');
-    const isDesktop = !/Android|Mobi|iPhone|iPad|iPod/i.test(navigator.userAgent) && !matchMedia('(pointer: coarse)').matches;
-    if (teamsLink && isDesktop && !text.share && !isSelfHosted()) {
-        void (async () => {
-            try {
-                const secretId = await secretIdReady;
-                const {loadSecrets} = await import('../lib/mySecrets.js');
-                if (!loadSecrets().some((entry) => entry.id !== secretId)) return;
-                teamsLink.hidden = false;
-                teamsLink.addEventListener('click', () => {
-                    fetch('/pv?e=teams', {keepalive: true, credentials: 'omit'}).catch(() => {});
-                });
-            } catch {
-                // Not knowing the history just keeps the link hidden.
-            }
-        })();
-    }
-
     const copyBtn = clone.querySelector<HTMLButtonElement>('[data-copy]')!;
     const copyStatus = clone.querySelector<HTMLElement>('[data-copy-status]')!;
     let copyTimer: number | undefined;
@@ -113,8 +87,14 @@ export async function showLinkReady(
     const copyHint = clone.querySelector<HTMLElement>('[data-copy-hint]')!;
     const hasCopyHint = matchMedia('(pointer: fine)').matches;
     if (hasCopyHint) {
-        copyHint.textContent = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? '⌘C' : 'Ctrl+C';
+        const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+        copyHint.textContent = isMac ? '⌘C' : 'Ctrl+C';
         copyHint.hidden = false;
+        const bookmark = clone.querySelector<HTMLElement>('[data-bookmark]');
+        if (bookmark && !text.share) {
+            bookmark.querySelector('[data-bookmark-key]')!.textContent = isMac ? '⌘D' : 'Ctrl+D';
+            bookmark.hidden = false;
+        }
         const resetHint = clone.querySelector<HTMLElement>('[data-reset-hint]')!;
         resetBtn.addEventListener('focus', () => { resetHint.hidden = false; });
         resetBtn.addEventListener('blur', () => { resetHint.hidden = true; });

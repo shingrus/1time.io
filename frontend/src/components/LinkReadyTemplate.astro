@@ -61,7 +61,7 @@ const t = ui[lang];
             <button class="btn btn-secondary btn-sm" type="button" data-reset>
                 <span><span data-reset-label>{t.sendAnother}</span><kbd class="btn-kbd" data-reset-hint aria-hidden="true" hidden>↵</kbd></span>
             </button>
-            {lang === 'en' && !isSelfHosted() && <a class="link-inline-action" href="/teams/" target="_blank" rel="noopener" data-teams-link hidden>1time.io for teams: your own domain, $49/month</a>}
+            {lang === 'en' && !isSelfHosted() && <p data-bookmark hidden><span class="link-ready-meta">Bookmark 1time.io for next time: <span data-bookmark-key></span></span></p>}
         </nav>
 
         <div class="link-warning" role="note">
