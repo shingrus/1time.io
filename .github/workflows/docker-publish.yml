@@ -63,6 +63,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags_backend }}
           platforms: linux/amd64,linux/arm64
+          # Always rerun the runtime stage, so apk upgrade is not served from cache.
+          no-cache-filters: runtime
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
@@ -76,5 +78,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             SELF_HOSTED=true
+          # Always rerun the runtime stage, so apk upgrade is not served from cache.
+          no-cache-filters: runtime
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web

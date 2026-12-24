@@ -128,7 +128,7 @@ Everything you need to write your own is on the [developers page](https://1time.
 
 ## Development
 
-You'll need Go 1.25+, Redis 7+ and Node.js 22.23+.
+You'll need Go 1.27.5+, Redis 7+ and Node.js 22.23+.
 
 ```bash
 # Backend on http://127.0.0.1:8080 (expects Redis on 127.0.0.1:6379)
