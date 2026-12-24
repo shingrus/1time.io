@@ -16,7 +16,7 @@ Thanks for your interest in contributing! 1time.io is an open-source, zero-knowl
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.27.5+
 - Node.js 22.23+ (the frontend's Astro needs it; the CLI alone runs on 20+)
 - Redis 7+
 - Docker & Docker Compose (optional)
