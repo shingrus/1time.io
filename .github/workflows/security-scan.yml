@@ -1,0 +1,62 @@
+name: Weekly security scan
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Pinned by digest: Trivy's tags were compromised in March 2026.
+      SCANNER_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # v0.77.0
+      TRIVY_SCANNERS: vuln
+      TRIVY_IGNORE_UNFIXED: 'true'
+      TRIVY_SEVERITY: UNKNOWN,MEDIUM,HIGH,CRITICAL
+      TRIVY_NO_PROGRESS: 'true'
+    steps:
+      - name: Scan backend image
+        run: |
+          set -euo pipefail
+          docker run --rm --env-file <(env | grep '^TRIVY_') \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$SCANNER_IMAGE" image --exit-code 1 ghcr.io/shingrus/1time-backend:latest
+
+      - name: Scan web image
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker run --rm --env-file <(env | grep '^TRIVY_') \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$SCANNER_IMAGE" image --exit-code 1 ghcr.io/shingrus/1time-web:latest
+
+      # Trivy cannot match nginx.org's own package.
+      - name: Check nginx in web image
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          fixed=$(curl -fsS --retry 3 https://nginx.org/en/security_advisories.html | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+' | tr -d + | sort -V | tail -1)
+          have=$(docker run --rm --entrypoint nginx ghcr.io/shingrus/1time-web:latest -v 2>&1 | grep -oE 'nginx/[0-9.]+' | cut -d/ -f2)
+          echo "nginx $have, newest security fix $fixed"
+          [ "$(printf '%s\n' "$fixed" "$have" | sort -V | head -1)" = "$fixed" ]
+
+      - name: Scan released 1time.io backend
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release/scan"
+          cd "$RUNNER_TEMP/release"
+          gh release download deploy --repo "$GITHUB_REPOSITORY" --pattern '1time-release.tar.gz*'
+          sha256sum -c 1time-release.tar.gz.sha256
+          tar -xzf 1time-release.tar.gz -C scan 1time-api
+          docker run --rm --env-file <(env | grep '^TRIVY_') \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            -v "$PWD/scan:/scan:ro" \
+            "$SCANNER_IMAGE" rootfs --exit-code 1 /scan
