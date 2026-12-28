@@ -99,7 +99,7 @@ export const ui: Record<Lang, UiText> = {
         linkActions: 'Link actions',
         sendAnother: 'Send another secret',
         reference: 'Reference',
-        fileTitle: 'Send a one-time file download link',
+        fileTitle: 'Send files securely with a one-time download link',
         chooseFile: 'Choose files',
         dropFile: 'or drop files here',
         fileHint: (maxMb) => `Any file type, up to ${maxMb} MB in total`,
