@@ -1,7 +1,7 @@
 # Build a 1time.io client
 
 > Paste this whole document into your coding agent. It is the complete spec for creating and reading 1time.io one-time links from any language.
-> Canonical implementation: https://github.com/shingrus/1time/blob/master/frontend/src/lib/protocol.mjs
+> Canonical implementation: https://github.com/shingrus/1time.io/blob/master/frontend/src/lib/protocol.mjs
 
 Save scheme v4 (short links) · API version 1
 
@@ -246,7 +246,7 @@ Self-reported and never used for access control. It lets us see your integration
 - Names already taken: `dev`, `cli`, `mcp`, `ext`, `zap`, `webssh`.
 - Always set your own User-Agent: generic library defaults (`python-requests`, `Go-http-client`, `node`) are indistinguishable from scripts and scanners.
 - Put a contact URL in the User-Agent comment: `User-Agent: MyApp/1.2 (+https://myapp.example)`. A homepage, a repository or a `mailto:` address all work; it is the only way we can reach you.
-- Built something? Tell us at https://github.com/shingrus/1time/issues and we will list it on https://1time.io/developers/
+- Built something? Tell us at https://github.com/shingrus/1time.io/issues and we will list it on https://1time.io/developers/
 
 ## 7. Test vectors
 
